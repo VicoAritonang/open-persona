@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Security fixes go into the latest release of the library (`go.vicoworks.com/open-persona`) and of the platform. Before v1.0.0 only the latest minor version is supported: upgrade to receive fixes.
+Security fixes go into the latest release of the library (`go.vicoworks.com/open-persona`) and of the hosted platform ([open-persona-app](https://github.com/VicoAritonang/open-persona-app)). Before v1.0.0 only the latest minor version is supported: upgrade to receive fixes.
 
 ## Reporting a vulnerability
 

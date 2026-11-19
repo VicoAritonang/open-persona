@@ -12,8 +12,6 @@
 /dist/
 /data/
 /packs/
-/platform/deploy/aws/lambda/build/
-/platform/deploy/aws/ec2/openpersona-cloud
 
 # Editors and OS
 .idea/

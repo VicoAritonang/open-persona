@@ -4,7 +4,6 @@ name: Release
 # Go modules are published by the tag itself; this workflow tests it,
 # attaches CLI binaries to a GitHub release whose notes are the tag's
 # CHANGELOG.md section, and asks the Go module proxy to index the version.
-# Platform tags (platform/v*) do not match.
 
 on:
   push:

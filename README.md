@@ -133,8 +133,9 @@ api/          the API contract: openapi.yaml, proto/, generated Go code in gen/
 cmd/openpersona/   the CLI and server
 examples/     training material (finance, travel) and a client program
 docs/         guides
-platform/     the hosted platform (registry, AWS deployment): a separate module, see platform/README.md
 ```
+
+The hosted platform built on this library (a web app to train and publish personas, and its backend) is a separate repository, [open-persona-app](https://github.com/VicoAritonang/open-persona-app).
 
 ## Versioning and stability
 

@@ -9,10 +9,7 @@ Thank you for helping. Issues and pull requests are welcome at https://github.co
 
 ## Layout
 
-The repository holds two Go modules:
-
-- `/` is the library, `go.vicoworks.com/open-persona`.
-- `/platform` is the hosted platform, a separate module that will move to its own repository. It may depend on the library's public API; the library must never depend on it.
+This repository is one Go module, the library `go.vicoworks.com/open-persona`. The hosted platform built on it (web app and backend) is a separate repository, [open-persona-app](https://github.com/VicoAritonang/open-persona-app): it may depend on the library's public API and wire contract; the library never depends on it.
 
 ## Changes
 

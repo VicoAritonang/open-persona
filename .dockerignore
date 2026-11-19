@@ -6,6 +6,5 @@ bin/
 data/
 dist/
 packs/
-platform/
 *.db
 *.persona

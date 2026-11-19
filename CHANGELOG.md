@@ -2,7 +2,7 @@
 
 All notable changes to the OpenPersona library (`go.vicoworks.com/open-persona`). The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org). Before v1.0.0, a minor release may change the Go API; such changes are listed under "Changed" or "Removed" with how to migrate. The wire API (`/v1`, `openpersona.v1`) and the pack format stay compatible regardless.
 
-The hosted platform in `platform/` has its own [changelog](platform/CHANGELOG.md).
+The hosted platform (web app and backend) lives in its own repository, [open-persona-app](https://github.com/VicoAritonang/open-persona-app), with its own changelog.
 
 ## [Unreleased]
 
@@ -28,7 +28,7 @@ The hosted platform in `platform/` has its own [changelog](platform/CHANGELOG.md
 
 ### Removed
 
-- The Postgres registry (`registry`), the AWS Lambda command and the AWS deployment moved to the hosted platform (`platform/`), as did the CLI's `registry`, `push`, `pull` and `keys` commands and `serve -cloud` / `serve -registry`. The library's go.mod no longer requires pgx or the AWS SDK.
+- The Postgres registry (`registry`), the AWS Lambda command and the AWS deployment moved to the hosted platform, now its own repository ([open-persona-app](https://github.com/VicoAritonang/open-persona-app)), as did the CLI's `registry`, `push`, `pull` and `keys` commands and `serve -cloud` / `serve -registry`. The library's go.mod no longer requires pgx or the AWS SDK.
 
 ## [0.1.1] - 2026-11-16
 

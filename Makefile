@@ -32,21 +32,16 @@ generated: generate ## Fail if api/gen is stale
 	git diff --exit-code -- api/gen
 
 .PHONY: tidy
-tidy: ## go mod tidy, both modules
+tidy: ## go mod tidy
 	go mod tidy
-	cd platform && go mod tidy
 
 .PHONY: test
 test: ## Tests with the race detector
 	go test -race ./...
-
-.PHONY: test-platform
-test-platform: ## The platform module's tests
-	cd platform && go vet ./... && go test ./...
 
 .PHONY: build
 build: ## Build the CLI into bin/
 	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/openpersona ./cmd/openpersona
 
 .PHONY: check
-check: lint breaking generated test test-platform ## Everything CI checks
+check: lint breaking generated test ## Everything CI checks

@@ -31,7 +31,7 @@ What the file contains:
 
 ### Identity and versions
 
-`spec.json` carries `id` (lowercase letters, digits, hyphens; derived from `name` if missing) and `version` (semantic versioning, default `0.1.0`). A version is immutable: retraining on changed material means a new version. Training is not byte-reproducible (LLM extraction, timestamps), so never ship different bytes under an existing version; a registry such as the one in `platform/` rejects them.
+`spec.json` carries `id` (lowercase letters, digits, hyphens; derived from `name` if missing) and `version` (semantic versioning, default `0.1.0`). A version is immutable: retraining on changed material means a new version. Training is not byte-reproducible (LLM extraction, timestamps), so never ship different bytes under an existing version; a registry such as the hosted platform's rejects them.
 
 ### Evaluation
 
