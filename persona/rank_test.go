@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"go.vicoworks.com/open-persona/graph"
 	"go.vicoworks.com/open-persona/llm"
@@ -40,14 +41,14 @@ func TestApplyRules(t *testing.T) {
 		item("Another", "Five years, or a fine.", 0.1), // same opening text as the second
 	}
 
-	got := titles(applyRules(rules, "penalty for theft", items))
+	got := titles(applyRules(rules, "penalty for theft", items, unitMeta, time.Now()))
 	if want := "Theft (current law)|Theft and its counterpart|Theft (old law)|Section 9 repealed"; got != want {
 		t.Errorf("demote old law:\n got %s\nwant %s", got, want)
 	}
-	if got := titles(applyRules(rules, "theft under the old code", items)); !strings.HasPrefix(got, "Theft (old law)|") {
+	if got := titles(applyRules(rules, "theft under the old code", items, unitMeta, time.Now())); !strings.HasPrefix(got, "Theft (old law)|") {
 		t.Errorf("unless_query should keep old law first: %s", got)
 	}
-	if got := titles(applyRules(rules, "is section 9 still in force", items)); !strings.HasPrefix(got, "Theft (current law)|Section 9 repealed|") {
+	if got := titles(applyRules(rules, "is section 9 still in force", items, unitMeta, time.Now())); !strings.HasPrefix(got, "Theft (current law)|Section 9 repealed|") {
 		t.Errorf("if_query should promote the status item: %s", got)
 	}
 	if items[0].Score != 1.0 {
@@ -56,7 +57,7 @@ func TestApplyRules(t *testing.T) {
 }
 
 func TestCompileRulesRejectsBadRules(t *testing.T) {
-	for _, r := range []RankRule{{Match: "", Factor: 1}, {Match: "x", Factor: 0}, {Match: "(", Factor: 1}, {Match: "x", IfQuery: "[", Factor: 1}} {
+	for _, r := range []RankRule{{Match: "", Factor: 1}, {MetaMatch: map[string]string{"status": "("}, Factor: 1}, {Match: "x", Factor: 0}, {Match: "(", Factor: 1}, {Match: "x", IfQuery: "[", Factor: 1}} {
 		if _, err := compileRules([]RankRule{r}); err == nil {
 			t.Errorf("rule %+v accepted", r)
 		}

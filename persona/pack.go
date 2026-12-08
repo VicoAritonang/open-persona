@@ -80,11 +80,26 @@ func (s *Spec) normalize() error {
 	if s.Version == "" {
 		s.Version = "0.1.0"
 	}
-	var rulesErr error
-	if s.Retrieve != nil {
-		_, rulesErr = compileRules(s.Retrieve.Rules)
+	errs := []error{CheckID(s.ID), CheckVersion(s.Version)}
+	if r := s.Retrieve; r != nil {
+		_, err := compileRules(r.Rules)
+		errs = append(errs, err)
+		_, err = compileSynonyms(r.Synonyms)
+		errs = append(errs, err)
+		switch r.Validity {
+		case "", ValidityDemote, ValidityFilter, ValidityOff:
+		default:
+			errs = append(errs, fmt.Errorf("persona: retrieve.validity must be demote, filter or off, not %q", r.Validity))
+		}
+		if r.Demote < 0 || r.Demote > 1 {
+			errs = append(errs, fmt.Errorf("persona: retrieve.demote must be between 0 and 1"))
+		}
 	}
-	return errors.Join(CheckID(s.ID), CheckVersion(s.Version), rulesErr)
+	if len(s.Citations) > 0 {
+		_, err := NewPatternParser(s.Citations)
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
 }
 
 // Manifest describes a pack: everything except the knowledge itself.
@@ -97,6 +112,11 @@ type Manifest struct {
 	TrainedAt  time.Time   `json:"trained_at"`
 	TrainModel string      `json:"train_model,omitempty"`
 	EmbedModel string      `json:"embed_model,omitempty"`
+	// KnowledgeAsOf is the date the training material is current as of.
+	KnowledgeAsOf time.Time `json:"knowledge_as_of,omitzero"`
+	// Changelog lists the builds this pack descends from, oldest first,
+	// ending with this one (packs written before it existed have none).
+	Changelog []ChangelogEntry `json:"changelog,omitempty"`
 }
 
 // Manifest reads the pack's metadata.
@@ -116,7 +136,13 @@ func (p *Persona) Manifest(ctx context.Context) (*Manifest, error) {
 		}
 	}
 	m.TrainedAt, _ = time.Parse(time.RFC3339, get("trained_at"))
+	m.KnowledgeAsOf, _ = time.Parse(time.RFC3339, get("knowledge_as_of"))
 	m.TrainModel = get("train_model")
+	if v := get("changelog"); v != "" {
+		if err := json.Unmarshal([]byte(v), &m.Changelog); err != nil {
+			return nil, fmt.Errorf("persona: bad changelog: %w", err)
+		}
+	}
 	return m, nil
 }
 
@@ -127,6 +153,7 @@ type Unit struct {
 	Title string   `json:"title"`
 	Body  string   `json:"body"`
 	Tags  []string `json:"tags,omitempty"`
+	Meta  UnitMeta `json:"meta,omitzero"`
 }
 
 // Units lists every compiled knowledge unit with its tags, for review,
@@ -139,7 +166,7 @@ func (p *Persona) Units(ctx context.Context) ([]Unit, error) {
 			return nil, err
 		}
 		for _, n := range nodes {
-			out = append(out, Unit{ID: n.ID, Kind: string(n.Kind), Title: n.Title, Body: n.Body})
+			out = append(out, Unit{ID: n.ID, Kind: string(n.Kind), Title: n.Title, Body: n.Body, Meta: unitMeta(n)})
 		}
 	}
 	index := make(map[int64]int, len(out))
@@ -167,5 +194,9 @@ func (s Spec) KnowledgeToolDescription() string {
 	if len(s.Expertise) > 0 {
 		d += " Covers: " + strings.Join(s.Expertise, "; ") + "."
 	}
-	return d + " Ask one focused question per call (one place, one rule, one route); call it several times for a multi-part task. Returns knowledge units, not an answer."
+	d += " Ask one focused question per call (one place, one rule, one route); call it several times for a multi-part task. Returns knowledge units, not an answer."
+	if len(s.Citations) > 0 || (s.Retrieve != nil && (s.Retrieve.Validity != "" || len(s.Retrieve.Labels) > 0)) {
+		d += " A unit may carry a status in brackets after its kind, such as when it stopped being in force and what replaced it; rely on the knowledge in force unless the question is about an earlier time."
+	}
+	return d
 }
