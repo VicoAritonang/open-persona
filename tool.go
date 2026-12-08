@@ -28,6 +28,7 @@ type Tool struct {
 
 	p     Persona
 	units int
+	run   func(ctx context.Context, arguments json.RawMessage) (string, error) // tools other than knowledge
 }
 
 var toolSchema = json.RawMessage(`{"type":"object","properties":{"query":{"type":"string","description":"One focused question, in the user's language"}},"required":["query"]}`)
@@ -49,6 +50,9 @@ func NewKnowledgeTool(ctx context.Context, p Persona, opt ToolOptions) (*Tool, e
 // Call runs the tool with the model's JSON arguments and returns the text
 // to hand back as the tool result.
 func (t *Tool) Call(ctx context.Context, arguments json.RawMessage) (string, error) {
+	if t.run != nil {
+		return t.run(ctx, arguments)
+	}
 	var a struct {
 		Query string `json:"query"`
 	}
