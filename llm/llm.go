@@ -254,6 +254,10 @@ func JSON(ctx context.Context, c Client, req Request, out any) error {
 	return lastErr
 }
 
+// ExtractJSON returns the outermost JSON object in s, a model reply that
+// may wrap it in prose or code fences.
+func ExtractJSON(s string) (string, bool) { return extractObject(s) }
+
 // extractObject returns the outermost {...} in s, respecting strings.
 func extractObject(s string) (string, bool) {
 	start := strings.IndexByte(s, '{')
