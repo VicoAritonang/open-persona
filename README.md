@@ -57,7 +57,14 @@ openpersona train -spec examples/finance/spec.json -src examples/finance/sources
 openpersona inspect -pack packs/fina.persona [-units]
 openpersona eval    -pack packs/fina.persona -set examples/finance/eval.json [-answer]
 openpersona chat    -pack packs/fina.persona -q "Saya mau beli server 40 juta, siapa yang menyetujui?"
+
+# The material changed: train the next version, extracting and embedding only what changed
+openpersona train -from packs/fina.persona -spec examples/finance/spec.json -src examples/finance/sources \
+                  -out packs/fina.persona -cache cache.db
+openpersona diff  packs/fina-0.1.0.persona packs/fina.persona
 ```
+
+Knowledge that changes (law, prices, policy) can carry its status and dates, from a document's front matter or per unit; retrieval judges them at the query's date and tells the model what is no longer in force and what replaced it. See [docs/PACKS.md](docs/PACKS.md#knowledge-that-changes).
 
 A broader example is [Kora](examples/travel/README.md), a travel agent: 30 documents, 1,318 knowledge units, and a guide to wiring it into an agent that has flight, hotel and search tools.
 
@@ -74,6 +81,7 @@ kora, err := local.Open("packs/kora.persona", local.Options{Chat: model}) // in 
 
 k, _ := kora.Knowledge(ctx, "kereta Nagoya ke Kariya", openpersona.KnowledgeOptions{}) // no model call
 tool, _ := openpersona.NewKnowledgeTool(ctx, kora, openpersona.ToolOptions{})           // a tool for your agent's model
+dates, _ := openpersona.NewDateTool(openpersona.DateToolOptions{Holidays: holidays})     // exact deadlines (business days, months)
 reply, _ := openpersona.Ask(ctx, kora, "Budget Rp 20 juta, seminggu di Jepang")
 ```
 

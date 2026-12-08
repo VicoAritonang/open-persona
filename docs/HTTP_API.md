@@ -117,12 +117,15 @@ What the persona knows about one query. Makes no chat-model call (only a query e
  "system": "<role>...</role>\n\n<knowledge>...</knowledge>\n\n<instructions>...</instructions>",
  "context": "\n[reference] Transportasi dalam Aichi\n...",
  "units": [{"id": 812, "kind": "reference", "title": "Transportasi dalam Aichi", "text": "...", "score": 0.05}],
- "sources": []}
+ "sources": [], "as_of": "2026-12-08T09:00:00Z"}
 ```
 
 - `system` is the full persona prompt for your own model.
 - `context` is the knowledge alone, the right shape for a tool result.
 - `units` (at most 64) and `sources` (at most 16; `-1` for none) override the pack's budget (the spec's `retrieve`, else 8 and 2).
+- `as_of` (`2006-01-02` or RFC 3339; default now) is the date validity is judged at, for packs whose knowledge has dates: ask about the law of 2024 with a date in 2024.
+- For packs with metadata, items carry `status`, `citations`, `valid_from`, `valid_until` (exclusive) and `replaced_by`, and `context` marks units not in force: `[rule][repealed; not in force since 2026-01-02; replaced by: ...]`.
+- `warnings` lists retrieval channels that failed, such as semantic search with a bad embedding key: the result is then lexical only. Treat it as an error when you measure quality.
 
 ## `POST /v1/personas/{id}/chat`
 
