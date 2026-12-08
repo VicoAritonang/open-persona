@@ -66,10 +66,15 @@ type Spec struct {
 	Retrieve *RetrieveDefaults `json:"retrieve,omitempty"`
 }
 
-// RetrieveDefaults is a pack's default retrieval budget.
+// RetrieveDefaults is a pack's default retrieval budget and ranking policy.
 type RetrieveDefaults struct {
 	Units   int `json:"units,omitempty"`   // knowledge units per prompt (runtime default 8)
 	Sources int `json:"sources,omitempty"` // verbatim excerpts per prompt (runtime default 2; -1 for none)
+	// Rules adjust ranking (see RankRule). With rules set, retrieval
+	// fetches Pool times the budget, applies the rules, drops
+	// near-duplicates, and keeps the best.
+	Rules []RankRule `json:"rules,omitempty"`
+	Pool  int        `json:"pool,omitempty"` // candidate multiplier when Rules are set (default 3)
 }
 
 // Source is one training document (markdown or plain text).

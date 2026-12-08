@@ -8,6 +8,7 @@ The hosted platform (web app and backend) lives in its own repository, [open-per
 
 ### Added
 
+- **Rank rules.** `persona.RetrieveDefaults.Rules` (`[]RankRule`) and `Pool`: a pack can rescale retrieval scores by regular expressions over an item's title and opening text, conditioned on the query (`if_query`, `unless_query`), so a pack that mixes current and outdated material ranks the current first. With rules set, retrieval fetches `Pool`× candidates (default 3) and drops near-duplicates. `RetrieveOptions.NoRules` turns them off per call. Rules are validated at `Train` and `Open`. The wire API carries them (`openpersona.v1.RankRule`).
 - **gRPC.** `server/rpc` serves the API as `openpersona.v1.PersonaService` and `openpersona.v1.MemoryService` (gRPC, gRPC-Web and Connect on the same port as HTTP), with the standard health service and optional reflection. `openpersona serve` mounts it and accepts cleartext HTTP/2.
 - **API contract.** `api/openapi.yaml` (OpenAPI 3.1, served at `GET /openapi.yaml`) and `api/proto/openpersona/v1` (Protobuf), with generated Go code in `api/gen`. CI checks Protobuf style and breaking changes, regenerates the code, and tests that the server serves exactly the documented routes and error codes.
 - **Error codes.** Every HTTP error body carries a stable `code` next to `error` (`invalid_argument`, `unauthenticated`, `permission_denied`, `not_found`, `unavailable`, `unimplemented`, `upstream`, `internal`); `openpersona.APIError.Code` exposes it. Streaming errors carry it too. `503` responses set `Retry-After`.
@@ -29,6 +30,10 @@ The hosted platform (web app and backend) lives in its own repository, [open-per
 ### Removed
 
 - The Postgres registry (`registry`), the AWS Lambda command and the AWS deployment moved to the hosted platform, now its own repository ([open-persona-app](https://github.com/VicoAritonang/open-persona-app)), as did the CLI's `registry`, `push`, `pull` and `keys` commands and `serve -cloud` / `serve -registry`. The library's go.mod no longer requires pgx or the AWS SDK.
+
+### Fixed
+
+- `graph.Store.Insert` looks up keyed nodes through the `nodes_key` index; building a large pack is no longer quadratic (a 65k-node pack: 46 minutes → 20 seconds).
 
 ## [0.1.1] - 2026-11-16
 

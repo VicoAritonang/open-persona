@@ -361,6 +361,21 @@ components:
           properties:
             units: { type: integer }
             sources: { type: integer }
+            rules:
+              type: array
+              description: "Rank rules: score multipliers over items matching a pattern, optionally conditioned on the query."
+              items: { $ref: "#/components/schemas/RankRule" }
+            pool: { type: integer, description: "Candidate multiplier when rules are set (0: 3)." }
+    RankRule:
+      type: object
+      required: [factor]
+      properties:
+        name: { type: string }
+        match: { type: string, description: "Go regular expression over an item's title and the opening of its body." }
+        except: { type: string }
+        if_query: { type: string, description: "Only when the query matches this." }
+        unless_query: { type: string, description: "Never when the query matches this." }
+        factor: { type: number, description: "Score multiplier, > 0 (below 1 demotes)." }
     Manifest:
       type: object
       required: [format, spec, core]

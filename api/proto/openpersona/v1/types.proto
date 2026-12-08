@@ -27,10 +27,30 @@ message Persona {
   RetrieveDefaults retrieve = 11;
 }
 
-// RetrieveDefaults is a persona's default retrieval budget.
+// RetrieveDefaults is a persona's default retrieval budget and ranking policy.
 message RetrieveDefaults {
   int32 units = 1;
   int32 sources = 2;
+  // Rules adjust ranking. With rules set, retrieval fetches pool times the
+  // budget, applies them, drops near-duplicates, and keeps the best.
+  repeated RankRule rules = 3;
+  // Candidate multiplier when rules are set (0 means the default, 3).
+  int32 pool = 4;
+}
+
+// RankRule multiplies the retrieval score of the items it matches, so a
+// pack that mixes current and outdated material ranks the current first.
+// Patterns are Go regular expressions: match and except are tested against
+// an item's title and the opening of its body, if_query and unless_query
+// against the query.
+message RankRule {
+  string name = 1;
+  string match = 2;
+  string except = 3;
+  string if_query = 4;
+  string unless_query = 5;
+  // Score multiplier, > 0 (below 1 demotes).
+  double factor = 6;
 }
 
 // Item is one retrieved piece of knowledge or memory.

@@ -80,7 +80,11 @@ func (s *Spec) normalize() error {
 	if s.Version == "" {
 		s.Version = "0.1.0"
 	}
-	return errors.Join(CheckID(s.ID), CheckVersion(s.Version))
+	var rulesErr error
+	if s.Retrieve != nil {
+		_, rulesErr = compileRules(s.Retrieve.Rules)
+	}
+	return errors.Join(CheckID(s.ID), CheckVersion(s.Version), rulesErr)
 }
 
 // Manifest describes a pack: everything except the knowledge itself.

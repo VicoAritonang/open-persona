@@ -297,7 +297,7 @@ func (s *Store) Insert(ctx context.Context, nodes []*Node, edges []Edge) error {
 		}
 		if n.Key != "" {
 			var id int64
-			err := tx.QueryRowContext(ctx, `SELECT id FROM nodes WHERE scope=? AND kind=? AND key=? AND invalid_at=0 LIMIT 1`, n.Scope, n.Kind, n.Key).Scan(&id)
+			err := tx.QueryRowContext(ctx, `SELECT id FROM nodes WHERE scope=? AND kind=? AND key=? AND key != '' AND invalid_at=0 LIMIT 1`, n.Scope, n.Kind, n.Key).Scan(&id)
 			if err == nil {
 				n.ID = id
 				continue

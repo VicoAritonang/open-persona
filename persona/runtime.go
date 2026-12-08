@@ -28,6 +28,7 @@ type Persona struct {
 	store  *graph.Store
 	format int32
 	path   string
+	rules  []rankRule // compiled Spec.Retrieve.Rules
 }
 
 // Path is the pack file this persona was opened from.
@@ -66,6 +67,12 @@ func Open(path string) (*Persona, error) {
 	if p.Spec.ID == "" { // packs from before IDs existed
 		p.Spec.ID = Slug(p.Spec.Name)
 	}
+	if p.Spec.Retrieve != nil {
+		if p.rules, err = compileRules(p.Spec.Retrieve.Rules); err != nil {
+			store.Close()
+			return nil, fmt.Errorf("persona: %s: %w", path, err)
+		}
+	}
 	cores, err := store.List(ctx, scope, KindCore, 1)
 	if err != nil || len(cores) == 0 {
 		store.Close()
@@ -89,6 +96,7 @@ type RetrieveOptions struct {
 	Units    int        // knowledge units to retrieve (default: the pack's spec, else 8)
 	Sources  int        // verbatim source excerpts to add (default: the pack's spec, else 2; -1 for none)
 	Reranker llm.Client // optional LLM rerank (one extra call)
+	NoRules  bool       // ignore the pack's rank rules (Spec.Retrieve.Rules), e.g. to compare
 }
 
 func (o *RetrieveOptions) defaults(d *RetrieveDefaults) {
@@ -140,14 +148,26 @@ func (k *Knowledge) Text() string {
 // unless a reranker is set.
 func (p *Persona) Retrieve(ctx context.Context, query string, opt RetrieveOptions) (*Knowledge, error) {
 	opt.defaults(p.Spec.Retrieve)
+	// With rank rules, every channel fetches a wider pool so a rule can
+	// promote an item from below the cut.
+	rules, pool := p.rules, 1
+	if opt.NoRules {
+		rules = nil
+	}
+	if len(rules) > 0 {
+		if pool = p.Spec.Retrieve.Pool; pool <= 0 {
+			pool = defaultPool
+		}
+	}
+	units, sources := opt.Units*pool, opt.Sources*pool
 	channels := []recall.Channel{
 		// Titles are short and specific, so a title match counts for more.
-		{Name: "units", Weight: 1, Run: recall.Text(p.store, scope, UnitKinds, query, graph.SearchOptions{Limit: opt.Units * 3, TitleWeight: 3})},
-		{Name: "graph", Weight: 0.6, Run: recall.ViaEntities(p.store, scope, query, 5, opt.Units, false)},
+		{Name: "units", Weight: 1, Run: recall.Text(p.store, scope, UnitKinds, query, graph.SearchOptions{Limit: units * 3, TitleWeight: 3})},
+		{Name: "graph", Weight: 0.6, Run: recall.ViaEntities(p.store, scope, query, 5, units, false)},
 	}
 	if opt.Sources > 0 {
 		channels = append(channels, recall.Channel{Name: "sources", Weight: 1,
-			Run: recall.Text(p.store, scope, []graph.Kind{KindSource}, query, graph.SearchOptions{Limit: opt.Sources * 2})})
+			Run: recall.Text(p.store, scope, []graph.Kind{KindSource}, query, graph.SearchOptions{Limit: sources * 2})})
 	}
 	if p.Embedder != nil && p.EmbedModel != "" {
 		kinds := UnitKinds
@@ -155,23 +175,26 @@ func (p *Persona) Retrieve(ctx context.Context, query string, opt RetrieveOption
 			kinds = append(append([]graph.Kind{}, UnitKinds...), KindSource)
 		}
 		channels = append(channels, recall.Channel{Name: "vector", Weight: 1, Optional: true,
-			Run: recall.Vector(p.store, p.Embedder, nil, scope, kinds, query, graph.SearchOptions{Limit: opt.Units * 3})})
+			Run: recall.Vector(p.store, p.Embedder, nil, scope, kinds, query, graph.SearchOptions{Limit: units * 3})})
 	}
 	// A request with several parts ("I live in Stockholm. I have a meeting
 	// in Kariya on 12 March. Then three days in Kyoto.") gets a channel per
 	// part, so the strongest part does not crowd the others out of the budget.
 	for i, f := range facets(query) {
-		lim := graph.SearchOptions{Limit: opt.Units, TitleWeight: 3}
+		lim := graph.SearchOptions{Limit: units, TitleWeight: 3}
 		channels = append(channels, recall.Channel{Name: fmt.Sprintf("facet%d", i), Weight: 0.5,
 			Run: recall.Text(p.store, scope, UnitKinds, f, lim)})
 		if p.Embedder != nil && p.EmbedModel != "" {
 			channels = append(channels, recall.Channel{Name: fmt.Sprintf("facet%d-vector", i), Weight: 0.5, Optional: true,
-				Run: recall.Vector(p.store, p.Embedder, nil, scope, UnitKinds, f, graph.SearchOptions{Limit: opt.Units})})
+				Run: recall.Vector(p.store, p.Embedder, nil, scope, UnitKinds, f, graph.SearchOptions{Limit: units})})
 		}
 	}
 	items, err := recall.Fuse(ctx, channels)
 	if err != nil {
 		return nil, err
+	}
+	if len(rules) > 0 {
+		items = applyRules(rules, query, items)
 	}
 	k := &Knowledge{}
 	for _, it := range items {

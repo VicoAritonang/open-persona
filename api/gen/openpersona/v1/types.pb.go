@@ -205,11 +205,16 @@ func (x *Persona) GetRetrieve() *RetrieveDefaults {
 	return nil
 }
 
-// RetrieveDefaults is a persona's default retrieval budget.
+// RetrieveDefaults is a persona's default retrieval budget and ranking policy.
 type RetrieveDefaults struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Units         int32                  `protobuf:"varint,1,opt,name=units,proto3" json:"units,omitempty"`
-	Sources       int32                  `protobuf:"varint,2,opt,name=sources,proto3" json:"sources,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Units   int32                  `protobuf:"varint,1,opt,name=units,proto3" json:"units,omitempty"`
+	Sources int32                  `protobuf:"varint,2,opt,name=sources,proto3" json:"sources,omitempty"`
+	// Rules adjust ranking. With rules set, retrieval fetches pool times the
+	// budget, applies them, drops near-duplicates, and keeps the best.
+	Rules []*RankRule `protobuf:"bytes,3,rep,name=rules,proto3" json:"rules,omitempty"`
+	// Candidate multiplier when rules are set (0 means the default, 3).
+	Pool          int32 `protobuf:"varint,4,opt,name=pool,proto3" json:"pool,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -258,6 +263,110 @@ func (x *RetrieveDefaults) GetSources() int32 {
 	return 0
 }
 
+func (x *RetrieveDefaults) GetRules() []*RankRule {
+	if x != nil {
+		return x.Rules
+	}
+	return nil
+}
+
+func (x *RetrieveDefaults) GetPool() int32 {
+	if x != nil {
+		return x.Pool
+	}
+	return 0
+}
+
+// RankRule multiplies the retrieval score of the items it matches, so a
+// pack that mixes current and outdated material ranks the current first.
+// Patterns are Go regular expressions: match and except are tested against
+// an item's title and the opening of its body, if_query and unless_query
+// against the query.
+type RankRule struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Name        string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Match       string                 `protobuf:"bytes,2,opt,name=match,proto3" json:"match,omitempty"`
+	Except      string                 `protobuf:"bytes,3,opt,name=except,proto3" json:"except,omitempty"`
+	IfQuery     string                 `protobuf:"bytes,4,opt,name=if_query,json=ifQuery,proto3" json:"if_query,omitempty"`
+	UnlessQuery string                 `protobuf:"bytes,5,opt,name=unless_query,json=unlessQuery,proto3" json:"unless_query,omitempty"`
+	// Score multiplier, > 0 (below 1 demotes).
+	Factor        float64 `protobuf:"fixed64,6,opt,name=factor,proto3" json:"factor,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RankRule) Reset() {
+	*x = RankRule{}
+	mi := &file_openpersona_v1_types_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RankRule) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RankRule) ProtoMessage() {}
+
+func (x *RankRule) ProtoReflect() protoreflect.Message {
+	mi := &file_openpersona_v1_types_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RankRule.ProtoReflect.Descriptor instead.
+func (*RankRule) Descriptor() ([]byte, []int) {
+	return file_openpersona_v1_types_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *RankRule) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *RankRule) GetMatch() string {
+	if x != nil {
+		return x.Match
+	}
+	return ""
+}
+
+func (x *RankRule) GetExcept() string {
+	if x != nil {
+		return x.Except
+	}
+	return ""
+}
+
+func (x *RankRule) GetIfQuery() string {
+	if x != nil {
+		return x.IfQuery
+	}
+	return ""
+}
+
+func (x *RankRule) GetUnlessQuery() string {
+	if x != nil {
+		return x.UnlessQuery
+	}
+	return ""
+}
+
+func (x *RankRule) GetFactor() float64 {
+	if x != nil {
+		return x.Factor
+	}
+	return 0
+}
+
 // Item is one retrieved piece of knowledge or memory.
 type Item struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -282,7 +391,7 @@ type Item struct {
 
 func (x *Item) Reset() {
 	*x = Item{}
-	mi := &file_openpersona_v1_types_proto_msgTypes[2]
+	mi := &file_openpersona_v1_types_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -294,7 +403,7 @@ func (x *Item) String() string {
 func (*Item) ProtoMessage() {}
 
 func (x *Item) ProtoReflect() protoreflect.Message {
-	mi := &file_openpersona_v1_types_proto_msgTypes[2]
+	mi := &file_openpersona_v1_types_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -307,7 +416,7 @@ func (x *Item) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Item.ProtoReflect.Descriptor instead.
 func (*Item) Descriptor() ([]byte, []int) {
-	return file_openpersona_v1_types_proto_rawDescGZIP(), []int{2}
+	return file_openpersona_v1_types_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Item) GetId() int64 {
@@ -377,7 +486,7 @@ type Message struct {
 
 func (x *Message) Reset() {
 	*x = Message{}
-	mi := &file_openpersona_v1_types_proto_msgTypes[3]
+	mi := &file_openpersona_v1_types_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -389,7 +498,7 @@ func (x *Message) String() string {
 func (*Message) ProtoMessage() {}
 
 func (x *Message) ProtoReflect() protoreflect.Message {
-	mi := &file_openpersona_v1_types_proto_msgTypes[3]
+	mi := &file_openpersona_v1_types_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -402,7 +511,7 @@ func (x *Message) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Message.ProtoReflect.Descriptor instead.
 func (*Message) Descriptor() ([]byte, []int) {
-	return file_openpersona_v1_types_proto_rawDescGZIP(), []int{3}
+	return file_openpersona_v1_types_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *Message) GetRole() Role {
@@ -431,7 +540,7 @@ type Usage struct {
 
 func (x *Usage) Reset() {
 	*x = Usage{}
-	mi := &file_openpersona_v1_types_proto_msgTypes[4]
+	mi := &file_openpersona_v1_types_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -443,7 +552,7 @@ func (x *Usage) String() string {
 func (*Usage) ProtoMessage() {}
 
 func (x *Usage) ProtoReflect() protoreflect.Message {
-	mi := &file_openpersona_v1_types_proto_msgTypes[4]
+	mi := &file_openpersona_v1_types_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -456,7 +565,7 @@ func (x *Usage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Usage.ProtoReflect.Descriptor instead.
 func (*Usage) Descriptor() ([]byte, []int) {
-	return file_openpersona_v1_types_proto_rawDescGZIP(), []int{4}
+	return file_openpersona_v1_types_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *Usage) GetPromptTokens() int64 {
@@ -499,10 +608,19 @@ const file_openpersona_v1_types_proto_rawDesc = "" +
 	"boundaries\x12\x16\n" +
 	"\x06author\x18\n" +
 	" \x01(\tR\x06author\x12<\n" +
-	"\bretrieve\x18\v \x01(\v2 .openpersona.v1.RetrieveDefaultsR\bretrieve\"B\n" +
+	"\bretrieve\x18\v \x01(\v2 .openpersona.v1.RetrieveDefaultsR\bretrieve\"\x86\x01\n" +
 	"\x10RetrieveDefaults\x12\x14\n" +
 	"\x05units\x18\x01 \x01(\x05R\x05units\x12\x18\n" +
-	"\asources\x18\x02 \x01(\x05R\asources\"\xf8\x01\n" +
+	"\asources\x18\x02 \x01(\x05R\asources\x12.\n" +
+	"\x05rules\x18\x03 \x03(\v2\x18.openpersona.v1.RankRuleR\x05rules\x12\x12\n" +
+	"\x04pool\x18\x04 \x01(\x05R\x04pool\"\xa2\x01\n" +
+	"\bRankRule\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
+	"\x05match\x18\x02 \x01(\tR\x05match\x12\x16\n" +
+	"\x06except\x18\x03 \x01(\tR\x06except\x12\x19\n" +
+	"\bif_query\x18\x04 \x01(\tR\aifQuery\x12!\n" +
+	"\funless_query\x18\x05 \x01(\tR\vunlessQuery\x12\x16\n" +
+	"\x06factor\x18\x06 \x01(\x01R\x06factor\"\xf8\x01\n" +
 	"\x04Item\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x14\n" +
@@ -540,26 +658,28 @@ func file_openpersona_v1_types_proto_rawDescGZIP() []byte {
 }
 
 var file_openpersona_v1_types_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_openpersona_v1_types_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_openpersona_v1_types_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_openpersona_v1_types_proto_goTypes = []any{
 	(Role)(0),                     // 0: openpersona.v1.Role
 	(*Persona)(nil),               // 1: openpersona.v1.Persona
 	(*RetrieveDefaults)(nil),      // 2: openpersona.v1.RetrieveDefaults
-	(*Item)(nil),                  // 3: openpersona.v1.Item
-	(*Message)(nil),               // 4: openpersona.v1.Message
-	(*Usage)(nil),                 // 5: openpersona.v1.Usage
-	(*timestamppb.Timestamp)(nil), // 6: google.protobuf.Timestamp
+	(*RankRule)(nil),              // 3: openpersona.v1.RankRule
+	(*Item)(nil),                  // 4: openpersona.v1.Item
+	(*Message)(nil),               // 5: openpersona.v1.Message
+	(*Usage)(nil),                 // 6: openpersona.v1.Usage
+	(*timestamppb.Timestamp)(nil), // 7: google.protobuf.Timestamp
 }
 var file_openpersona_v1_types_proto_depIdxs = []int32{
 	2, // 0: openpersona.v1.Persona.retrieve:type_name -> openpersona.v1.RetrieveDefaults
-	6, // 1: openpersona.v1.Item.valid_at:type_name -> google.protobuf.Timestamp
-	6, // 2: openpersona.v1.Item.invalid_at:type_name -> google.protobuf.Timestamp
-	0, // 3: openpersona.v1.Message.role:type_name -> openpersona.v1.Role
-	4, // [4:4] is the sub-list for method output_type
-	4, // [4:4] is the sub-list for method input_type
-	4, // [4:4] is the sub-list for extension type_name
-	4, // [4:4] is the sub-list for extension extendee
-	0, // [0:4] is the sub-list for field type_name
+	3, // 1: openpersona.v1.RetrieveDefaults.rules:type_name -> openpersona.v1.RankRule
+	7, // 2: openpersona.v1.Item.valid_at:type_name -> google.protobuf.Timestamp
+	7, // 3: openpersona.v1.Item.invalid_at:type_name -> google.protobuf.Timestamp
+	0, // 4: openpersona.v1.Message.role:type_name -> openpersona.v1.Role
+	5, // [5:5] is the sub-list for method output_type
+	5, // [5:5] is the sub-list for method input_type
+	5, // [5:5] is the sub-list for extension type_name
+	5, // [5:5] is the sub-list for extension extendee
+	0, // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_openpersona_v1_types_proto_init() }
@@ -573,7 +693,7 @@ func file_openpersona_v1_types_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_openpersona_v1_types_proto_rawDesc), len(file_openpersona_v1_types_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   5,
+			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

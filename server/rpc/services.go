@@ -183,7 +183,11 @@ func specProto(s persona.Spec) *v1.Persona {
 	out := &v1.Persona{Id: s.ID, Version: s.Version, Name: s.Name, Role: s.Role, Description: s.Description,
 		Expertise: s.Expertise, Tone: s.Tone, Language: s.Language, Boundaries: s.Boundaries, Author: s.Author}
 	if r := s.Retrieve; r != nil {
-		out.Retrieve = &v1.RetrieveDefaults{Units: int32(r.Units), Sources: int32(r.Sources)}
+		out.Retrieve = &v1.RetrieveDefaults{Units: int32(r.Units), Sources: int32(r.Sources), Pool: int32(r.Pool)}
+		for _, rule := range r.Rules {
+			out.Retrieve.Rules = append(out.Retrieve.Rules, &v1.RankRule{Name: rule.Name, Match: rule.Match, Except: rule.Except,
+				IfQuery: rule.IfQuery, UnlessQuery: rule.UnlessQuery, Factor: rule.Factor})
+		}
 	}
 	return out
 }

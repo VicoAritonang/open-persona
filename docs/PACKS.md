@@ -33,6 +33,33 @@ What the file contains:
 
 `spec.json` carries `id` (lowercase letters, digits, hyphens; derived from `name` if missing) and `version` (semantic versioning, default `0.1.0`). A version is immutable: retraining on changed material means a new version. Training is not byte-reproducible (LLM extraction, timestamps), so never ship different bytes under an existing version; a registry such as the hosted platform's rejects them.
 
+### Retrieval policy: the spec's `retrieve`
+
+The spec carries the pack's retrieval defaults. They travel inside the pack, so changing them means a new pack version, not new code; `RetrieveOptions` passed at runtime still win.
+
+```json
+"retrieve": {
+  "units": 12,
+  "sources": -1,
+  "pool": 3,
+  "rules": [
+    {"name": "old code", "match": "(?i)\\(KUHP lama\\)", "except": "(?i)padanan", "unless_query": "(?i)\\blama\\b|sebelum 2026", "factor": 0.4},
+    {"name": "repeal notes", "match": "(?i)dicabut", "if_query": "(?i)masih berlaku", "factor": 2}
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `units` | knowledge units per prompt (runtime default 8) |
+| `sources` | verbatim excerpts per prompt (runtime default 2; `-1` for none) |
+| `rules` | rank rules, below |
+| `pool` | with rules set, every channel fetches `pool` × the budget (default 3) so a rule can promote an item from below the cut |
+
+A **rank rule** multiplies the fused score of the items it matches. `match` and `except` are Go regular expressions tested against an item's title and the first 400 characters of its body; `if_query` and `unless_query` against the query. `factor` must be above 0: below 1 demotes, above 1 promotes. A pack that mixes current and outdated material (a statute and the law it replaced, this year's price list and last year's) uses rules to rank the current material first without deleting the rest, and `unless_query` lets a user who asks about the old material still get it first.
+
+With rules active, retrieval also drops near-duplicates: an item whose title, or whose opening text, repeats a higher-ranked item's. `RetrieveOptions.NoRules` turns the rules off for one call (to compare rankings, say). Rules are validated when the pack is trained and again when it is opened: a pattern that does not compile, an empty `match`, or a factor of 0 or less is an error.
+
 ### Evaluation
 
 An eval set is a JSON list of held-out questions with the facts a good answer needs:
