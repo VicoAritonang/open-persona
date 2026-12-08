@@ -66,6 +66,8 @@ message GetPersonaResponse {
   string embed_model = 6;
   TrainingReport report = 7;
   EvalSummary eval = 8;
+  // The date the training material is current as of.
+  google.protobuf.Timestamp knowledge_as_of = 9;
 }
 
 // TrainingReport summarizes a training run.
@@ -75,6 +77,10 @@ message TrainingReport {
   int32 units = 3;
   int32 entities = 4;
   map<string, int32> by_kind = 5;
+  // Units per metadata status.
+  map<string, int32> by_status = 6;
+  // Citation nodes.
+  int32 citations = 7;
 }
 
 // EvalSummary is the held-out evaluation stored in a pack.
@@ -86,6 +92,10 @@ message EvalSummary {
   double coverage = 3;
   int32 answer_passed = 4;
   double answer_coverage = 5;
+  // Gold provisions over all questions, and the share that reached the
+  // context (0-1).
+  int32 gold = 6;
+  double gold_reach = 7;
 }
 
 message GetKnowledgeRequest {
@@ -96,6 +106,8 @@ message GetKnowledgeRequest {
   int32 units = 3;
   // Verbatim source excerpts, -1 to 16 (0: the default; -1: none).
   int32 sources = 4;
+  // Judge what is in force at this time (unset: now).
+  google.protobuf.Timestamp as_of = 5;
 }
 
 message GetKnowledgeResponse {
@@ -108,6 +120,11 @@ message GetKnowledgeResponse {
   string context = 4;
   repeated Item units = 5;
   repeated Item sources = 6;
+  // Retrieval channels that failed (semantic search with a bad key, say):
+  // the result is lexical and graph only.
+  repeated string warnings = 7;
+  // The time validity was judged at.
+  google.protobuf.Timestamp as_of = 8;
 }
 
 message ChatRequest {

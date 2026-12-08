@@ -41,30 +41,41 @@ func (p *personaService) GetPersona(ctx context.Context, req *connect.Request[v1
 	out := &v1.GetPersonaResponse{
 		Persona: specProto(m.Spec), Format: m.Format, Core: m.Core,
 		TrainedAt: timestamp(m.TrainedAt), TrainModel: m.TrainModel, EmbedModel: m.EmbedModel,
+		KnowledgeAsOf: timestamp(m.KnowledgeAsOf),
 	}
 	if r := m.Report; r != nil {
 		out.Report = &v1.TrainingReport{Sources: int32(r.Sources), Chunks: int32(r.Chunks), Units: int32(r.Units), Entities: int32(r.Entities),
-			ByKind: make(map[string]int32, len(r.ByKind))}
+			ByKind: make(map[string]int32, len(r.ByKind)), Citations: int32(r.Citations)}
 		for k, n := range r.ByKind {
 			out.Report.ByKind[k] = int32(n)
+		}
+		if len(r.ByStatus) > 0 {
+			out.Report.ByStatus = make(map[string]int32, len(r.ByStatus))
+			for k, n := range r.ByStatus {
+				out.Report.ByStatus[k] = int32(n)
+			}
 		}
 	}
 	if e := m.Eval; e != nil {
 		out.Eval = &v1.EvalSummary{Cases: int32(e.Cases), Passed: int32(e.Passed), Coverage: e.Coverage,
-			AnswerPassed: int32(e.AnswerPassed), AnswerCoverage: e.AnswerCoverage}
+			AnswerPassed: int32(e.AnswerPassed), AnswerCoverage: e.AnswerCoverage, Gold: int32(e.Gold), GoldReach: e.GoldReach}
 	}
 	return connect.NewResponse(out), nil
 }
 
 func (p *personaService) GetKnowledge(ctx context.Context, req *connect.Request[v1.GetKnowledgeRequest]) (*connect.Response[v1.GetKnowledgeResponse], error) {
 	m := req.Msg
-	k, err := p.s.Knowledge(ctx, m.GetPersonaId(), server.KnowledgeRequest{Query: m.GetQuery(), Units: int(m.GetUnits()), Sources: int(m.GetSources())})
+	kr := server.KnowledgeRequest{Query: m.GetQuery(), Units: int(m.GetUnits()), Sources: int(m.GetSources())}
+	if m.GetAsOf() != nil {
+		kr.AsOf = m.GetAsOf().AsTime().Format(time.RFC3339)
+	}
+	k, err := p.s.Knowledge(ctx, m.GetPersonaId(), kr)
 	if err != nil {
 		return nil, toConnect(err)
 	}
 	return connect.NewResponse(&v1.GetKnowledgeResponse{
 		PersonaId: k.Persona, Version: k.Version, System: k.System, Context: k.Context,
-		Units: itemsProto(k.Units), Sources: itemsProto(k.Sources),
+		Units: itemsProto(k.Units), Sources: itemsProto(k.Sources), Warnings: k.Warnings, AsOf: timestamp(k.AsOf),
 	}), nil
 }
 
@@ -183,11 +194,18 @@ func specProto(s persona.Spec) *v1.Persona {
 	out := &v1.Persona{Id: s.ID, Version: s.Version, Name: s.Name, Role: s.Role, Description: s.Description,
 		Expertise: s.Expertise, Tone: s.Tone, Language: s.Language, Boundaries: s.Boundaries, Author: s.Author}
 	if r := s.Retrieve; r != nil {
-		out.Retrieve = &v1.RetrieveDefaults{Units: int32(r.Units), Sources: int32(r.Sources), Pool: int32(r.Pool)}
+		out.Retrieve = &v1.RetrieveDefaults{Units: int32(r.Units), Sources: int32(r.Sources), Pool: int32(r.Pool),
+			Validity: r.Validity, Demote: r.Demote, Siblings: int32(r.Siblings), Labels: r.Labels}
 		for _, rule := range r.Rules {
 			out.Retrieve.Rules = append(out.Retrieve.Rules, &v1.RankRule{Name: rule.Name, Match: rule.Match, Except: rule.Except,
-				IfQuery: rule.IfQuery, UnlessQuery: rule.UnlessQuery, Factor: rule.Factor})
+				IfQuery: rule.IfQuery, UnlessQuery: rule.UnlessQuery, Factor: rule.Factor, MetaMatch: rule.MetaMatch})
 		}
+		for _, syn := range r.Synonyms {
+			out.Retrieve.Synonyms = append(out.Retrieve.Synonyms, &v1.SynonymRule{Name: syn.Name, Match: syn.Match, Add: syn.Add})
+		}
+	}
+	for _, c := range s.Citations {
+		out.Citations = append(out.Citations, &v1.CitationPattern{Pattern: c.Pattern, Doc: c.Doc, Aliases: c.Aliases, Label: c.Label})
 	}
 	return out
 }
@@ -196,7 +214,9 @@ func itemsProto(in []server.Item) []*v1.Item {
 	out := make([]*v1.Item, len(in))
 	for i, it := range in {
 		out[i] = &v1.Item{Id: it.ID, Kind: it.Kind, Title: it.Title, Text: it.Text,
-			ValidAt: timestamp(it.ValidAt), InvalidAt: timestamp(it.InvalidAt), Score: it.Score, Channels: it.Channels}
+			ValidAt: timestamp(it.ValidAt), InvalidAt: timestamp(it.InvalidAt), Score: it.Score, Channels: it.Channels,
+			Status: it.Status, Citations: it.Citations, ValidFrom: timestamp(it.ValidFrom), ValidUntil: timestamp(it.ValidUntil),
+			ReplacedBy: it.ReplacedBy}
 	}
 	return out
 }

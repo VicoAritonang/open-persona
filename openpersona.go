@@ -34,6 +34,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"go.vicoworks.com/open-persona/llm"
 )
@@ -75,6 +76,14 @@ type Unit struct {
 	Title string  `json:"title"`
 	Text  string  `json:"text"`
 	Score float64 `json:"score"`
+	// For packs with metadata: the unit's status in its domain ("in
+	// force", "repealed"), the provisions it cites, when it applies
+	// (ValidUntil is exclusive), and what replaced it.
+	Status     string    `json:"status,omitempty"`
+	Citations  []string  `json:"citations,omitempty"`
+	ValidFrom  time.Time `json:"valid_from,omitzero"`
+	ValidUntil time.Time `json:"valid_until,omitzero"`
+	ReplacedBy []string  `json:"replaced_by,omitempty"`
 }
 
 // Knowledge is what a persona knows about one query.
@@ -90,12 +99,20 @@ type Knowledge struct {
 	Context string `json:"context"`
 	Units   []Unit `json:"units"`
 	Sources []Unit `json:"sources"`
+	// Warnings name retrieval channels that failed, such as semantic
+	// search with a bad embedding key: the result is lexical only. A
+	// caller that measures quality should treat them as errors.
+	Warnings []string `json:"warnings,omitempty"`
+	// AsOf is the date validity was judged at.
+	AsOf time.Time `json:"as_of,omitzero"`
 }
 
 // KnowledgeOptions tunes retrieval. Zero values use the pack's defaults.
 type KnowledgeOptions struct {
 	Units   int // knowledge units (at most 64)
 	Sources int // verbatim source excerpts (at most 16); -1 for none
+	// AsOf judges what is in force at this date (default: now).
+	AsOf time.Time
 }
 
 // ChatOptions tunes an answer.

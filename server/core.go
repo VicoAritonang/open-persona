@@ -34,6 +34,13 @@ type Item struct {
 	InvalidAt time.Time `json:"invalid_at,omitzero"`
 	Score     float64   `json:"score"`
 	Channels  []string  `json:"channels,omitempty"`
+	// Persona knowledge with metadata: the unit's status in its domain,
+	// the provisions it cites, when it applies, and what replaced it.
+	Status     string    `json:"status,omitempty"`
+	Citations  []string  `json:"citations,omitempty"`
+	ValidFrom  time.Time `json:"valid_from,omitzero"`
+	ValidUntil time.Time `json:"valid_until,omitzero"`
+	ReplacedBy []string  `json:"replaced_by,omitempty"`
 }
 
 func items(in []recall.Item) []Item {
@@ -42,6 +49,34 @@ func items(in []recall.Item) []Item {
 		n := it.Node
 		out[i] = Item{ID: n.ID, Kind: string(n.Kind), Title: n.Title, Text: n.Body,
 			ValidAt: n.ValidAt.UTC(), InvalidAt: n.InvalidAt.UTC(), Score: it.Score, Channels: it.Channels}
+	}
+	return out
+}
+
+// unitItems is items for persona knowledge, with each unit's metadata.
+func unitItems(k *persona.Knowledge, in []recall.Item) []Item {
+	out := items(in)
+	for i, it := range in {
+		m := k.Meta(it)
+		out[i].Status, out[i].ReplacedBy = m.Status, labels(m.ReplacedBy)
+		out[i].Citations = labels(m.Citations)
+		if m.ValidFrom != nil {
+			out[i].ValidFrom = m.ValidFrom.UTC()
+		}
+		if u := m.Until(); u != nil {
+			out[i].ValidUntil = u.UTC()
+		}
+	}
+	return out
+}
+
+func labels(cs []persona.Citation) []string {
+	if len(cs) == 0 {
+		return nil
+	}
+	out := make([]string, len(cs))
+	for i, c := range cs {
+		out[i] = c.String()
 	}
 	return out
 }
@@ -106,6 +141,9 @@ type KnowledgeRequest struct {
 	// few units per call. Sources -1 means none.
 	Units   int `json:"units,omitempty"`
 	Sources int `json:"sources,omitempty"`
+	// AsOf is the date validity is judged at, "2006-01-02" or RFC 3339
+	// (default: now): ask about the law of 2024 with a date in 2024.
+	AsOf string `json:"as_of,omitempty"`
 }
 
 // KnowledgeResult is what a persona knows about one query.
@@ -118,6 +156,26 @@ type KnowledgeResult struct {
 	Context string `json:"context"`
 	Units   []Item `json:"units"`
 	Sources []Item `json:"sources"`
+	// Warnings name retrieval channels that failed (semantic search with a
+	// bad embedding key, say): the result is lexical and graph only.
+	Warnings []string `json:"warnings,omitempty"`
+	// AsOf is the date validity was judged at.
+	AsOf time.Time `json:"as_of,omitzero"`
+}
+
+// ParseAsOf reads a date given as "2006-01-02" or RFC 3339 ("" is the
+// zero time, meaning now).
+func ParseAsOf(s string) (time.Time, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return time.Time{}, nil
+	}
+	for _, layout := range []string{"2006-01-02", time.RFC3339} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t.UTC(), nil
+		}
+	}
+	return time.Time{}, newError(CodeInvalidArgument, "as_of %q: use 2006-01-02 or RFC 3339", s)
 }
 
 // Knowledge retrieves what persona id knows about a query. It makes no
@@ -129,20 +187,28 @@ func (s *Server) Knowledge(ctx context.Context, id string, req KnowledgeRequest)
 	if req.Units < 0 || req.Units > MaxUnits || req.Sources < -1 || req.Sources > MaxSources {
 		return nil, newError(CodeInvalidArgument, "units must be 0-%d and sources -1-%d", MaxUnits, MaxSources)
 	}
+	asOf, err := ParseAsOf(req.AsOf)
+	if err != nil {
+		return nil, err
+	}
 	p, err := s.Persona(ctx, id, ScopeKnowledge)
 	if err != nil {
 		return nil, err
 	}
 	start := time.Now()
-	k, err := p.Retrieve(ctx, req.Query, persona.RetrieveOptions{Units: req.Units, Sources: req.Sources})
+	k, err := p.Retrieve(ctx, req.Query, persona.RetrieveOptions{Units: req.Units, Sources: req.Sources, AsOf: asOf})
 	if err != nil {
 		return nil, wrapError(CodeInternal, err)
+	}
+	for _, w := range k.Warnings {
+		s.logf("knowledge %s: %s", p.Spec.ID, w)
 	}
 	s.record(ctx, p.Spec.ID, "knowledge", llm.Usage{}, start)
 	return &KnowledgeResult{
 		Persona: p.Spec.ID, Version: p.Spec.Version,
 		System: p.SystemPrompt(k), Context: k.Text(),
-		Units: items(k.Units), Sources: items(k.Sources),
+		Units: unitItems(k, k.Units), Sources: unitItems(k, k.Sources),
+		Warnings: k.Warnings, AsOf: k.AsOf.UTC(),
 	}, nil
 }
 
@@ -187,7 +253,7 @@ type ChatResult struct {
 }
 
 func result(p *persona.Persona, reply *persona.Reply) *ChatResult {
-	return &ChatResult{Persona: p.Spec.ID, Version: p.Spec.Version, Reply: reply.Content, Units: items(reply.Knowledge.Units), Usage: reply.Usage}
+	return &ChatResult{Persona: p.Spec.ID, Version: p.Spec.Version, Reply: reply.Content, Units: unitItems(reply.Knowledge, reply.Knowledge.Units), Usage: reply.Usage}
 }
 
 // Chat answers as persona id. With onDelta it streams: onDelta receives
@@ -201,7 +267,8 @@ func (s *Server) Chat(ctx context.Context, id string, req ChatRequest, onDelta f
 	if err != nil {
 		return nil, err
 	}
-	if s.ChatModel == nil {
+	model := s.chatModel()
+	if model == nil {
 		return nil, newError(CodeUnavailable, "no chat model is configured")
 	}
 	opt, err := s.chatOptions(ctx, &req)
@@ -213,13 +280,16 @@ func (s *Server) Chat(ctx context.Context, id string, req ChatRequest, onDelta f
 	op := "chat"
 	if onDelta != nil {
 		op = "stream"
-		reply, err = p.ChatStream(ctx, s.ChatModel, req.Messages, opt, onDelta)
+		reply, err = p.ChatStream(ctx, model, req.Messages, opt, onDelta)
 	} else {
-		reply, err = p.Chat(ctx, s.ChatModel, req.Messages, opt)
+		reply, err = p.Chat(ctx, model, req.Messages, opt)
 	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, wrapError(CodeUnavailable, ctx.Err())
+		}
+		if errors.Is(err, llm.ErrBudget) {
+			return nil, &Error{Code: CodeUnavailable, Message: "the server's spending limit is reached", Err: err}
 		}
 		return nil, wrapError(CodeUpstream, err)
 	}

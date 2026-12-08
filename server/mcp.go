@@ -151,6 +151,7 @@ func (s *Server) mcpTools(ctx context.Context) ([]mcpToolDef, error) {
 					"properties": map[string]any{
 						"query": map[string]any{"type": "string", "description": "One focused question, in the user's language"},
 						"units": map[string]any{"type": "integer", "description": "How many knowledge units to return (default: the persona's own budget; at most 32)"},
+						"as_of": map[string]any{"type": "string", "description": "Judge what is in force at this date, YYYY-MM-DD (default: today); for questions about an earlier time"},
 					},
 					"required": []string{"query"},
 				},
@@ -201,6 +202,7 @@ func (s *Server) mcpTool(ctx context.Context, name string, args json.RawMessage)
 	var a struct {
 		Query    string `json:"query"`
 		Units    int    `json:"units"`
+		AsOf     string `json:"as_of"`
 		Question string `json:"question"`
 		Context  string `json:"context"`
 	}
@@ -215,9 +217,16 @@ func (s *Server) mcpTool(ctx context.Context, name string, args json.RawMessage)
 			return toolText("query is required", true), nil
 		}
 		units := min(a.Units, 32) // 0: the pack's default budget
-		k, err := p.Retrieve(ctx, a.Query, persona.RetrieveOptions{Units: units, Sources: -1})
+		asOf, err := ParseAsOf(a.AsOf)
 		if err != nil {
 			return toolText(err.Error(), true), nil
+		}
+		k, err := p.Retrieve(ctx, a.Query, persona.RetrieveOptions{Units: units, Sources: -1, AsOf: asOf})
+		if err != nil {
+			return toolText(err.Error(), true), nil
+		}
+		for _, w := range k.Warnings {
+			s.logf("mcp %s: %s", id, w)
 		}
 		s.record(ctx, id, "mcp_knowledge", llm.Usage{}, start)
 		if k.Empty() {
@@ -225,13 +234,14 @@ func (s *Server) mcpTool(ctx context.Context, name string, args json.RawMessage)
 		}
 		return toolText(strings.TrimSpace(k.Text()), false), nil
 	}
-	if s.ChatModel == nil {
+	model := s.chatModel()
+	if model == nil {
 		return toolText("no chat model is configured on this server", true), nil
 	}
 	if strings.TrimSpace(a.Question) == "" {
 		return toolText("question is required", true), nil
 	}
-	reply, err := p.Chat(ctx, s.ChatModel, []llm.Message{{Role: "user", Content: a.Question}}, persona.ChatOptions{Context: a.Context})
+	reply, err := p.Chat(ctx, model, []llm.Message{{Role: "user", Content: a.Question}}, persona.ChatOptions{Context: a.Context})
 	if err != nil {
 		return toolText(err.Error(), true), nil
 	}

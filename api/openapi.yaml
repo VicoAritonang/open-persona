@@ -366,6 +366,31 @@ components:
               description: "Rank rules: score multipliers over items matching a pattern, optionally conditioned on the query."
               items: { $ref: "#/components/schemas/RankRule" }
             pool: { type: integer, description: "Candidate multiplier when rules are set (0: 3)." }
+            validity: { type: string, enum: [demote, filter, "off"], description: "What retrieval does with knowledge not in force at the query's date (default demote)." }
+            demote: { type: number, description: "Score factor for demote (0: 0.25)." }
+            synonyms:
+              type: array
+              description: Terms added to the lexical search when a query matches.
+              items:
+                type: object
+                required: [match, add]
+                properties:
+                  name: { type: string }
+                  match: { type: string, description: Go regular expression over the query. }
+                  add: { type: string }
+            siblings: { type: integer, description: "Related units added after the top ones." }
+            labels: { type: object, additionalProperties: { type: string }, description: "Words of the status markers: in_force_from, not_in_force_since, replaced_by, note." }
+        citations:
+          type: array
+          description: Patterns that find citations of provisions in text.
+          items:
+            type: object
+            required: [pattern]
+            properties:
+              pattern: { type: string, description: "Go regular expression with the named groups doc, article, clause." }
+              doc: { type: string }
+              aliases: { type: object, additionalProperties: { type: string } }
+              label: { type: string, description: "How a match is written: {doc}, {article}, {clause}." }
     RankRule:
       type: object
       required: [factor]
@@ -376,6 +401,10 @@ components:
         if_query: { type: string, description: "Only when the query matches this." }
         unless_query: { type: string, description: "Never when the query matches this." }
         factor: { type: number, description: "Score multiplier, > 0 (below 1 demotes)." }
+        meta_match:
+          type: object
+          additionalProperties: { type: string }
+          description: "Patterns over the item's metadata: status, kind, citation, doc, replaced_by, validity (in_force, not_yet, no_longer) or an extra key."
     Manifest:
       type: object
       required: [format, spec, core]
@@ -391,12 +420,20 @@ components:
             units: { type: integer }
             entities: { type: integer }
             by_kind: { type: object, additionalProperties: { type: integer } }
+            by_status: { type: object, additionalProperties: { type: integer } }
+            citations: { type: integer }
+            extracted: { type: integer, description: Chunks sent to the model in this build. }
+            reused: { type: integer, description: Chunks whose extraction came from the cache or the previous pack. }
+            changes: { type: object, description: What an update changed relative to the previous pack. }
         eval:
           type: object
           properties:
             cases: { type: integer }
             passed: { type: integer }
             coverage: { type: number }
+            gold: { type: integer }
+            gold_reach: { type: number, description: Share of the gold provisions that reached the context. }
+            sets: { type: object, additionalProperties: { type: object }, description: The same figures per named question set. }
             answered: { type: boolean }
             answer_passed: { type: integer }
             answer_coverage: { type: number }
@@ -413,6 +450,18 @@ components:
         trained_at: { type: string, format: date-time }
         train_model: { type: string }
         embed_model: { type: string }
+        knowledge_as_of: { type: string, format: date-time, description: The date the training material is current as of. }
+        changelog:
+          type: array
+          description: The builds this pack descends from, oldest first.
+          items:
+            type: object
+            properties:
+              version: { type: string }
+              trained_at: { type: string, format: date-time }
+              knowledge_as_of: { type: string, format: date-time }
+              units: { type: integer }
+              changes: { type: object }
     Item:
       type: object
       required: [id, kind, text, score]
@@ -425,6 +474,11 @@ components:
         invalid_at: { type: string, format: date-time }
         score: { type: number }
         channels: { type: array, items: { type: string } }
+        status: { type: string, description: "Persona knowledge: the unit's status in its domain." }
+        citations: { type: array, items: { type: string }, description: The provisions the unit cites. }
+        valid_from: { type: string, format: date-time }
+        valid_until: { type: string, format: date-time, description: "When it stopped being in force (exclusive)." }
+        replaced_by: { type: array, items: { type: string } }
     Message:
       type: object
       required: [role, content]
@@ -452,6 +506,7 @@ components:
         query: { type: string, description: "One focused question, in the user's language." }
         units: { type: integer, minimum: 0, maximum: 64, description: "0: the persona's default budget." }
         sources: { type: integer, minimum: -1, maximum: 16, description: "0: the default; -1: none." }
+        as_of: { type: string, description: "Judge what is in force at this date: 2006-01-02 or RFC 3339 (default: now)." }
     KnowledgeResult:
       type: object
       required: [persona, version, system, context, units, sources]
@@ -462,6 +517,8 @@ components:
         context: { type: string, description: The knowledge alone, as text. }
         units: { type: array, items: { $ref: "#/components/schemas/Item" } }
         sources: { type: array, items: { $ref: "#/components/schemas/Item" } }
+        warnings: { type: array, items: { type: string }, description: "Retrieval channels that failed (semantic search with a bad key, say): the result is lexical only." }
+        as_of: { type: string, format: date-time, description: The time validity was judged at. }
     ChatRequest:
       type: object
       required: [messages]

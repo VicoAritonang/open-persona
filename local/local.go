@@ -99,14 +99,15 @@ func (l *Persona) Info(context.Context) (*openpersona.Info, error) {
 
 // Knowledge implements openpersona.Persona.
 func (l *Persona) Knowledge(ctx context.Context, query string, opt openpersona.KnowledgeOptions) (*openpersona.Knowledge, error) {
-	k, err := l.p.Retrieve(ctx, query, persona.RetrieveOptions{Units: opt.Units, Sources: opt.Sources})
+	k, err := l.p.Retrieve(ctx, query, persona.RetrieveOptions{Units: opt.Units, Sources: opt.Sources, AsOf: opt.AsOf})
 	if err != nil {
 		return nil, err
 	}
 	return &openpersona.Knowledge{
 		Persona: l.p.Spec.ID, Version: l.p.Spec.Version,
 		System: l.p.SystemPrompt(k), Context: k.Text(),
-		Units: units(k.Units), Sources: units(k.Sources),
+		Units: units(k, k.Units), Sources: units(k, k.Sources),
+		Warnings: k.Warnings, AsOf: k.AsOf,
 	}, nil
 }
 
@@ -138,13 +139,27 @@ func (l *Persona) Stream(ctx context.Context, messages []openpersona.Message, op
 func (l *Persona) Close() error { return l.p.Close() }
 
 func (l *Persona) reply(r *persona.Reply) *openpersona.Reply {
-	return &openpersona.Reply{Persona: l.p.Spec.ID, Version: l.p.Spec.Version, Content: r.Content, Units: units(r.Knowledge.Units), Usage: r.Usage}
+	return &openpersona.Reply{Persona: l.p.Spec.ID, Version: l.p.Spec.Version, Content: r.Content, Units: units(r.Knowledge, r.Knowledge.Units), Usage: r.Usage}
 }
 
-func units(items []recall.Item) []openpersona.Unit {
+func units(k *persona.Knowledge, items []recall.Item) []openpersona.Unit {
 	out := make([]openpersona.Unit, len(items))
 	for i, it := range items {
-		out[i] = openpersona.Unit{Kind: string(it.Node.Kind), Title: it.Node.Title, Text: it.Node.Body, Score: it.Score}
+		m := k.Meta(it)
+		u := openpersona.Unit{Kind: string(it.Node.Kind), Title: it.Node.Title, Text: it.Node.Body, Score: it.Score, Status: m.Status}
+		for _, c := range m.Citations {
+			u.Citations = append(u.Citations, c.String())
+		}
+		for _, c := range m.ReplacedBy {
+			u.ReplacedBy = append(u.ReplacedBy, c.String())
+		}
+		if m.ValidFrom != nil {
+			u.ValidFrom = *m.ValidFrom
+		}
+		if until := m.Until(); until != nil {
+			u.ValidUntil = *until
+		}
+		out[i] = u
 	}
 	return out
 }

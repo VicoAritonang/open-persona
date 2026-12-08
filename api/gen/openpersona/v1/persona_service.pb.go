@@ -213,9 +213,11 @@ type GetPersonaResponse struct {
 	// "provider:model" of the extraction model used in training.
 	TrainModel string `protobuf:"bytes,5,opt,name=train_model,json=trainModel,proto3" json:"train_model,omitempty"`
 	// "provider:model" of the embedding model; empty when the pack has no vectors.
-	EmbedModel    string          `protobuf:"bytes,6,opt,name=embed_model,json=embedModel,proto3" json:"embed_model,omitempty"`
-	Report        *TrainingReport `protobuf:"bytes,7,opt,name=report,proto3" json:"report,omitempty"`
-	Eval          *EvalSummary    `protobuf:"bytes,8,opt,name=eval,proto3" json:"eval,omitempty"`
+	EmbedModel string          `protobuf:"bytes,6,opt,name=embed_model,json=embedModel,proto3" json:"embed_model,omitempty"`
+	Report     *TrainingReport `protobuf:"bytes,7,opt,name=report,proto3" json:"report,omitempty"`
+	Eval       *EvalSummary    `protobuf:"bytes,8,opt,name=eval,proto3" json:"eval,omitempty"`
+	// The date the training material is current as of.
+	KnowledgeAsOf *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=knowledge_as_of,json=knowledgeAsOf,proto3" json:"knowledge_as_of,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -306,14 +308,25 @@ func (x *GetPersonaResponse) GetEval() *EvalSummary {
 	return nil
 }
 
+func (x *GetPersonaResponse) GetKnowledgeAsOf() *timestamppb.Timestamp {
+	if x != nil {
+		return x.KnowledgeAsOf
+	}
+	return nil
+}
+
 // TrainingReport summarizes a training run.
 type TrainingReport struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Sources       int32                  `protobuf:"varint,1,opt,name=sources,proto3" json:"sources,omitempty"`
-	Chunks        int32                  `protobuf:"varint,2,opt,name=chunks,proto3" json:"chunks,omitempty"`
-	Units         int32                  `protobuf:"varint,3,opt,name=units,proto3" json:"units,omitempty"`
-	Entities      int32                  `protobuf:"varint,4,opt,name=entities,proto3" json:"entities,omitempty"`
-	ByKind        map[string]int32       `protobuf:"bytes,5,rep,name=by_kind,json=byKind,proto3" json:"by_kind,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Sources  int32                  `protobuf:"varint,1,opt,name=sources,proto3" json:"sources,omitempty"`
+	Chunks   int32                  `protobuf:"varint,2,opt,name=chunks,proto3" json:"chunks,omitempty"`
+	Units    int32                  `protobuf:"varint,3,opt,name=units,proto3" json:"units,omitempty"`
+	Entities int32                  `protobuf:"varint,4,opt,name=entities,proto3" json:"entities,omitempty"`
+	ByKind   map[string]int32       `protobuf:"bytes,5,rep,name=by_kind,json=byKind,proto3" json:"by_kind,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	// Units per metadata status.
+	ByStatus map[string]int32 `protobuf:"bytes,6,rep,name=by_status,json=byStatus,proto3" json:"by_status,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	// Citation nodes.
+	Citations     int32 `protobuf:"varint,7,opt,name=citations,proto3" json:"citations,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -383,6 +396,20 @@ func (x *TrainingReport) GetByKind() map[string]int32 {
 	return nil
 }
 
+func (x *TrainingReport) GetByStatus() map[string]int32 {
+	if x != nil {
+		return x.ByStatus
+	}
+	return nil
+}
+
+func (x *TrainingReport) GetCitations() int32 {
+	if x != nil {
+		return x.Citations
+	}
+	return 0
+}
+
 // EvalSummary is the held-out evaluation stored in a pack.
 type EvalSummary struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -393,8 +420,12 @@ type EvalSummary struct {
 	Coverage       float64 `protobuf:"fixed64,3,opt,name=coverage,proto3" json:"coverage,omitempty"`
 	AnswerPassed   int32   `protobuf:"varint,4,opt,name=answer_passed,json=answerPassed,proto3" json:"answer_passed,omitempty"`
 	AnswerCoverage float64 `protobuf:"fixed64,5,opt,name=answer_coverage,json=answerCoverage,proto3" json:"answer_coverage,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Gold provisions over all questions, and the share that reached the
+	// context (0-1).
+	Gold          int32   `protobuf:"varint,6,opt,name=gold,proto3" json:"gold,omitempty"`
+	GoldReach     float64 `protobuf:"fixed64,7,opt,name=gold_reach,json=goldReach,proto3" json:"gold_reach,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *EvalSummary) Reset() {
@@ -462,6 +493,20 @@ func (x *EvalSummary) GetAnswerCoverage() float64 {
 	return 0
 }
 
+func (x *EvalSummary) GetGold() int32 {
+	if x != nil {
+		return x.Gold
+	}
+	return 0
+}
+
+func (x *EvalSummary) GetGoldReach() float64 {
+	if x != nil {
+		return x.GoldReach
+	}
+	return 0
+}
+
 type GetKnowledgeRequest struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	PersonaId string                 `protobuf:"bytes,1,opt,name=persona_id,json=personaId,proto3" json:"persona_id,omitempty"`
@@ -470,7 +515,9 @@ type GetKnowledgeRequest struct {
 	// Knowledge units to return, 0-64 (0: the persona's default budget).
 	Units int32 `protobuf:"varint,3,opt,name=units,proto3" json:"units,omitempty"`
 	// Verbatim source excerpts, -1 to 16 (0: the default; -1: none).
-	Sources       int32 `protobuf:"varint,4,opt,name=sources,proto3" json:"sources,omitempty"`
+	Sources int32 `protobuf:"varint,4,opt,name=sources,proto3" json:"sources,omitempty"`
+	// Judge what is in force at this time (unset: now).
+	AsOf          *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=as_of,json=asOf,proto3" json:"as_of,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -533,6 +580,13 @@ func (x *GetKnowledgeRequest) GetSources() int32 {
 	return 0
 }
 
+func (x *GetKnowledgeRequest) GetAsOf() *timestamppb.Timestamp {
+	if x != nil {
+		return x.AsOf
+	}
+	return nil
+}
+
 type GetKnowledgeResponse struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	PersonaId string                 `protobuf:"bytes,1,opt,name=persona_id,json=personaId,proto3" json:"persona_id,omitempty"`
@@ -541,9 +595,14 @@ type GetKnowledgeResponse struct {
 	// this knowledge and grounding rules.
 	System string `protobuf:"bytes,3,opt,name=system,proto3" json:"system,omitempty"`
 	// The knowledge alone, as text: the right shape for a tool result.
-	Context       string  `protobuf:"bytes,4,opt,name=context,proto3" json:"context,omitempty"`
-	Units         []*Item `protobuf:"bytes,5,rep,name=units,proto3" json:"units,omitempty"`
-	Sources       []*Item `protobuf:"bytes,6,rep,name=sources,proto3" json:"sources,omitempty"`
+	Context string  `protobuf:"bytes,4,opt,name=context,proto3" json:"context,omitempty"`
+	Units   []*Item `protobuf:"bytes,5,rep,name=units,proto3" json:"units,omitempty"`
+	Sources []*Item `protobuf:"bytes,6,rep,name=sources,proto3" json:"sources,omitempty"`
+	// Retrieval channels that failed (semantic search with a bad key, say):
+	// the result is lexical and graph only.
+	Warnings []string `protobuf:"bytes,7,rep,name=warnings,proto3" json:"warnings,omitempty"`
+	// The time validity was judged at.
+	AsOf          *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=as_of,json=asOf,proto3" json:"as_of,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -616,6 +675,20 @@ func (x *GetKnowledgeResponse) GetUnits() []*Item {
 func (x *GetKnowledgeResponse) GetSources() []*Item {
 	if x != nil {
 		return x.Sources
+	}
+	return nil
+}
+
+func (x *GetKnowledgeResponse) GetWarnings() []string {
+	if x != nil {
+		return x.Warnings
+	}
+	return nil
+}
+
+func (x *GetKnowledgeResponse) GetAsOf() *timestamppb.Timestamp {
+	if x != nil {
+		return x.AsOf
 	}
 	return nil
 }
@@ -1320,7 +1393,7 @@ const file_openpersona_v1_persona_service_proto_rawDesc = "" +
 	"\bpersonas\x18\x01 \x03(\v2\x17.openpersona.v1.PersonaR\bpersonas\"2\n" +
 	"\x11GetPersonaRequest\x12\x1d\n" +
 	"\n" +
-	"persona_id\x18\x01 \x01(\tR\tpersonaId\"\xd9\x02\n" +
+	"persona_id\x18\x01 \x01(\tR\tpersonaId\"\x9d\x03\n" +
 	"\x12GetPersonaResponse\x121\n" +
 	"\apersona\x18\x01 \x01(\v2\x17.openpersona.v1.PersonaR\apersona\x12\x16\n" +
 	"\x06format\x18\x02 \x01(\x05R\x06format\x12\x12\n" +
@@ -1332,28 +1405,38 @@ const file_openpersona_v1_persona_service_proto_rawDesc = "" +
 	"\vembed_model\x18\x06 \x01(\tR\n" +
 	"embedModel\x126\n" +
 	"\x06report\x18\a \x01(\v2\x1e.openpersona.v1.TrainingReportR\x06report\x12/\n" +
-	"\x04eval\x18\b \x01(\v2\x1b.openpersona.v1.EvalSummaryR\x04eval\"\xf4\x01\n" +
+	"\x04eval\x18\b \x01(\v2\x1b.openpersona.v1.EvalSummaryR\x04eval\x12B\n" +
+	"\x0fknowledge_as_of\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\rknowledgeAsOf\"\x9a\x03\n" +
 	"\x0eTrainingReport\x12\x18\n" +
 	"\asources\x18\x01 \x01(\x05R\asources\x12\x16\n" +
 	"\x06chunks\x18\x02 \x01(\x05R\x06chunks\x12\x14\n" +
 	"\x05units\x18\x03 \x01(\x05R\x05units\x12\x1a\n" +
 	"\bentities\x18\x04 \x01(\x05R\bentities\x12C\n" +
-	"\aby_kind\x18\x05 \x03(\v2*.openpersona.v1.TrainingReport.ByKindEntryR\x06byKind\x1a9\n" +
+	"\aby_kind\x18\x05 \x03(\v2*.openpersona.v1.TrainingReport.ByKindEntryR\x06byKind\x12I\n" +
+	"\tby_status\x18\x06 \x03(\v2,.openpersona.v1.TrainingReport.ByStatusEntryR\bbyStatus\x12\x1c\n" +
+	"\tcitations\x18\a \x01(\x05R\tcitations\x1a9\n" +
 	"\vByKindEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\x05R\x05value:\x028\x01\"\xa5\x01\n" +
+	"\x05value\x18\x02 \x01(\x05R\x05value:\x028\x01\x1a;\n" +
+	"\rByStatusEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\x05R\x05value:\x028\x01\"\xd8\x01\n" +
 	"\vEvalSummary\x12\x14\n" +
 	"\x05cases\x18\x01 \x01(\x05R\x05cases\x12\x16\n" +
 	"\x06passed\x18\x02 \x01(\x05R\x06passed\x12\x1a\n" +
 	"\bcoverage\x18\x03 \x01(\x01R\bcoverage\x12#\n" +
 	"\ranswer_passed\x18\x04 \x01(\x05R\fanswerPassed\x12'\n" +
-	"\x0fanswer_coverage\x18\x05 \x01(\x01R\x0eanswerCoverage\"z\n" +
+	"\x0fanswer_coverage\x18\x05 \x01(\x01R\x0eanswerCoverage\x12\x12\n" +
+	"\x04gold\x18\x06 \x01(\x05R\x04gold\x12\x1d\n" +
+	"\n" +
+	"gold_reach\x18\a \x01(\x01R\tgoldReach\"\xab\x01\n" +
 	"\x13GetKnowledgeRequest\x12\x1d\n" +
 	"\n" +
 	"persona_id\x18\x01 \x01(\tR\tpersonaId\x12\x14\n" +
 	"\x05query\x18\x02 \x01(\tR\x05query\x12\x14\n" +
 	"\x05units\x18\x03 \x01(\x05R\x05units\x12\x18\n" +
-	"\asources\x18\x04 \x01(\x05R\asources\"\xdd\x01\n" +
+	"\asources\x18\x04 \x01(\x05R\asources\x12/\n" +
+	"\x05as_of\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x04asOf\"\xaa\x02\n" +
 	"\x14GetKnowledgeResponse\x12\x1d\n" +
 	"\n" +
 	"persona_id\x18\x01 \x01(\tR\tpersonaId\x12\x18\n" +
@@ -1361,7 +1444,9 @@ const file_openpersona_v1_persona_service_proto_rawDesc = "" +
 	"\x06system\x18\x03 \x01(\tR\x06system\x12\x18\n" +
 	"\acontext\x18\x04 \x01(\tR\acontext\x12*\n" +
 	"\x05units\x18\x05 \x03(\v2\x14.openpersona.v1.ItemR\x05units\x12.\n" +
-	"\asources\x18\x06 \x03(\v2\x14.openpersona.v1.ItemR\asources\"\xd9\x01\n" +
+	"\asources\x18\x06 \x03(\v2\x14.openpersona.v1.ItemR\asources\x12\x1a\n" +
+	"\bwarnings\x18\a \x03(\tR\bwarnings\x12/\n" +
+	"\x05as_of\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\x04asOf\"\xd9\x01\n" +
 	"\vChatRequest\x12\x1d\n" +
 	"\n" +
 	"persona_id\x18\x01 \x01(\tR\tpersonaId\x123\n" +
@@ -1451,7 +1536,7 @@ func file_openpersona_v1_persona_service_proto_rawDescGZIP() []byte {
 }
 
 var file_openpersona_v1_persona_service_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_openpersona_v1_persona_service_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
+var file_openpersona_v1_persona_service_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
 var file_openpersona_v1_persona_service_proto_goTypes = []any{
 	(JobStatus)(0),                // 0: openpersona.v1.JobStatus
 	(*ListPersonasRequest)(nil),   // 1: openpersona.v1.ListPersonasRequest
@@ -1473,54 +1558,59 @@ var file_openpersona_v1_persona_service_proto_goTypes = []any{
 	(*GetJobResponse)(nil),        // 17: openpersona.v1.GetJobResponse
 	(*Job)(nil),                   // 18: openpersona.v1.Job
 	nil,                           // 19: openpersona.v1.TrainingReport.ByKindEntry
-	(*Persona)(nil),               // 20: openpersona.v1.Persona
-	(*timestamppb.Timestamp)(nil), // 21: google.protobuf.Timestamp
-	(*Item)(nil),                  // 22: openpersona.v1.Item
-	(*Message)(nil),               // 23: openpersona.v1.Message
-	(*Usage)(nil),                 // 24: openpersona.v1.Usage
+	nil,                           // 20: openpersona.v1.TrainingReport.ByStatusEntry
+	(*Persona)(nil),               // 21: openpersona.v1.Persona
+	(*timestamppb.Timestamp)(nil), // 22: google.protobuf.Timestamp
+	(*Item)(nil),                  // 23: openpersona.v1.Item
+	(*Message)(nil),               // 24: openpersona.v1.Message
+	(*Usage)(nil),                 // 25: openpersona.v1.Usage
 }
 var file_openpersona_v1_persona_service_proto_depIdxs = []int32{
-	20, // 0: openpersona.v1.ListPersonasResponse.personas:type_name -> openpersona.v1.Persona
-	20, // 1: openpersona.v1.GetPersonaResponse.persona:type_name -> openpersona.v1.Persona
-	21, // 2: openpersona.v1.GetPersonaResponse.trained_at:type_name -> google.protobuf.Timestamp
+	21, // 0: openpersona.v1.ListPersonasResponse.personas:type_name -> openpersona.v1.Persona
+	21, // 1: openpersona.v1.GetPersonaResponse.persona:type_name -> openpersona.v1.Persona
+	22, // 2: openpersona.v1.GetPersonaResponse.trained_at:type_name -> google.protobuf.Timestamp
 	5,  // 3: openpersona.v1.GetPersonaResponse.report:type_name -> openpersona.v1.TrainingReport
 	6,  // 4: openpersona.v1.GetPersonaResponse.eval:type_name -> openpersona.v1.EvalSummary
-	19, // 5: openpersona.v1.TrainingReport.by_kind:type_name -> openpersona.v1.TrainingReport.ByKindEntry
-	22, // 6: openpersona.v1.GetKnowledgeResponse.units:type_name -> openpersona.v1.Item
-	22, // 7: openpersona.v1.GetKnowledgeResponse.sources:type_name -> openpersona.v1.Item
-	23, // 8: openpersona.v1.ChatRequest.messages:type_name -> openpersona.v1.Message
-	11, // 9: openpersona.v1.ChatResponse.answer:type_name -> openpersona.v1.Answer
-	22, // 10: openpersona.v1.Answer.units:type_name -> openpersona.v1.Item
-	24, // 11: openpersona.v1.Answer.usage:type_name -> openpersona.v1.Usage
-	23, // 12: openpersona.v1.ChatStreamRequest.messages:type_name -> openpersona.v1.Message
-	11, // 13: openpersona.v1.ChatStreamResponse.answer:type_name -> openpersona.v1.Answer
-	23, // 14: openpersona.v1.SubmitChatJobRequest.messages:type_name -> openpersona.v1.Message
-	18, // 15: openpersona.v1.SubmitChatJobResponse.job:type_name -> openpersona.v1.Job
-	18, // 16: openpersona.v1.GetJobResponse.job:type_name -> openpersona.v1.Job
-	0,  // 17: openpersona.v1.Job.status:type_name -> openpersona.v1.JobStatus
-	11, // 18: openpersona.v1.Job.answer:type_name -> openpersona.v1.Answer
-	21, // 19: openpersona.v1.Job.created_at:type_name -> google.protobuf.Timestamp
-	21, // 20: openpersona.v1.Job.started_at:type_name -> google.protobuf.Timestamp
-	21, // 21: openpersona.v1.Job.finished_at:type_name -> google.protobuf.Timestamp
-	1,  // 22: openpersona.v1.PersonaService.ListPersonas:input_type -> openpersona.v1.ListPersonasRequest
-	3,  // 23: openpersona.v1.PersonaService.GetPersona:input_type -> openpersona.v1.GetPersonaRequest
-	7,  // 24: openpersona.v1.PersonaService.GetKnowledge:input_type -> openpersona.v1.GetKnowledgeRequest
-	9,  // 25: openpersona.v1.PersonaService.Chat:input_type -> openpersona.v1.ChatRequest
-	12, // 26: openpersona.v1.PersonaService.ChatStream:input_type -> openpersona.v1.ChatStreamRequest
-	14, // 27: openpersona.v1.PersonaService.SubmitChatJob:input_type -> openpersona.v1.SubmitChatJobRequest
-	16, // 28: openpersona.v1.PersonaService.GetJob:input_type -> openpersona.v1.GetJobRequest
-	2,  // 29: openpersona.v1.PersonaService.ListPersonas:output_type -> openpersona.v1.ListPersonasResponse
-	4,  // 30: openpersona.v1.PersonaService.GetPersona:output_type -> openpersona.v1.GetPersonaResponse
-	8,  // 31: openpersona.v1.PersonaService.GetKnowledge:output_type -> openpersona.v1.GetKnowledgeResponse
-	10, // 32: openpersona.v1.PersonaService.Chat:output_type -> openpersona.v1.ChatResponse
-	13, // 33: openpersona.v1.PersonaService.ChatStream:output_type -> openpersona.v1.ChatStreamResponse
-	15, // 34: openpersona.v1.PersonaService.SubmitChatJob:output_type -> openpersona.v1.SubmitChatJobResponse
-	17, // 35: openpersona.v1.PersonaService.GetJob:output_type -> openpersona.v1.GetJobResponse
-	29, // [29:36] is the sub-list for method output_type
-	22, // [22:29] is the sub-list for method input_type
-	22, // [22:22] is the sub-list for extension type_name
-	22, // [22:22] is the sub-list for extension extendee
-	0,  // [0:22] is the sub-list for field type_name
+	22, // 5: openpersona.v1.GetPersonaResponse.knowledge_as_of:type_name -> google.protobuf.Timestamp
+	19, // 6: openpersona.v1.TrainingReport.by_kind:type_name -> openpersona.v1.TrainingReport.ByKindEntry
+	20, // 7: openpersona.v1.TrainingReport.by_status:type_name -> openpersona.v1.TrainingReport.ByStatusEntry
+	22, // 8: openpersona.v1.GetKnowledgeRequest.as_of:type_name -> google.protobuf.Timestamp
+	23, // 9: openpersona.v1.GetKnowledgeResponse.units:type_name -> openpersona.v1.Item
+	23, // 10: openpersona.v1.GetKnowledgeResponse.sources:type_name -> openpersona.v1.Item
+	22, // 11: openpersona.v1.GetKnowledgeResponse.as_of:type_name -> google.protobuf.Timestamp
+	24, // 12: openpersona.v1.ChatRequest.messages:type_name -> openpersona.v1.Message
+	11, // 13: openpersona.v1.ChatResponse.answer:type_name -> openpersona.v1.Answer
+	23, // 14: openpersona.v1.Answer.units:type_name -> openpersona.v1.Item
+	25, // 15: openpersona.v1.Answer.usage:type_name -> openpersona.v1.Usage
+	24, // 16: openpersona.v1.ChatStreamRequest.messages:type_name -> openpersona.v1.Message
+	11, // 17: openpersona.v1.ChatStreamResponse.answer:type_name -> openpersona.v1.Answer
+	24, // 18: openpersona.v1.SubmitChatJobRequest.messages:type_name -> openpersona.v1.Message
+	18, // 19: openpersona.v1.SubmitChatJobResponse.job:type_name -> openpersona.v1.Job
+	18, // 20: openpersona.v1.GetJobResponse.job:type_name -> openpersona.v1.Job
+	0,  // 21: openpersona.v1.Job.status:type_name -> openpersona.v1.JobStatus
+	11, // 22: openpersona.v1.Job.answer:type_name -> openpersona.v1.Answer
+	22, // 23: openpersona.v1.Job.created_at:type_name -> google.protobuf.Timestamp
+	22, // 24: openpersona.v1.Job.started_at:type_name -> google.protobuf.Timestamp
+	22, // 25: openpersona.v1.Job.finished_at:type_name -> google.protobuf.Timestamp
+	1,  // 26: openpersona.v1.PersonaService.ListPersonas:input_type -> openpersona.v1.ListPersonasRequest
+	3,  // 27: openpersona.v1.PersonaService.GetPersona:input_type -> openpersona.v1.GetPersonaRequest
+	7,  // 28: openpersona.v1.PersonaService.GetKnowledge:input_type -> openpersona.v1.GetKnowledgeRequest
+	9,  // 29: openpersona.v1.PersonaService.Chat:input_type -> openpersona.v1.ChatRequest
+	12, // 30: openpersona.v1.PersonaService.ChatStream:input_type -> openpersona.v1.ChatStreamRequest
+	14, // 31: openpersona.v1.PersonaService.SubmitChatJob:input_type -> openpersona.v1.SubmitChatJobRequest
+	16, // 32: openpersona.v1.PersonaService.GetJob:input_type -> openpersona.v1.GetJobRequest
+	2,  // 33: openpersona.v1.PersonaService.ListPersonas:output_type -> openpersona.v1.ListPersonasResponse
+	4,  // 34: openpersona.v1.PersonaService.GetPersona:output_type -> openpersona.v1.GetPersonaResponse
+	8,  // 35: openpersona.v1.PersonaService.GetKnowledge:output_type -> openpersona.v1.GetKnowledgeResponse
+	10, // 36: openpersona.v1.PersonaService.Chat:output_type -> openpersona.v1.ChatResponse
+	13, // 37: openpersona.v1.PersonaService.ChatStream:output_type -> openpersona.v1.ChatStreamResponse
+	15, // 38: openpersona.v1.PersonaService.SubmitChatJob:output_type -> openpersona.v1.SubmitChatJobResponse
+	17, // 39: openpersona.v1.PersonaService.GetJob:output_type -> openpersona.v1.GetJobResponse
+	33, // [33:40] is the sub-list for method output_type
+	26, // [26:33] is the sub-list for method input_type
+	26, // [26:26] is the sub-list for extension type_name
+	26, // [26:26] is the sub-list for extension extendee
+	0,  // [0:26] is the sub-list for field type_name
 }
 
 func init() { file_openpersona_v1_persona_service_proto_init() }
@@ -1539,7 +1629,7 @@ func file_openpersona_v1_persona_service_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_openpersona_v1_persona_service_proto_rawDesc), len(file_openpersona_v1_persona_service_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   19,
+			NumMessages:   20,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

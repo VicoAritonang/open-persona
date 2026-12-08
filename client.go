@@ -198,7 +198,11 @@ func (r *Remote) Info(ctx context.Context) (*Info, error) {
 // Knowledge implements Persona.
 func (r *Remote) Knowledge(ctx context.Context, query string, opt KnowledgeOptions) (*Knowledge, error) {
 	var k Knowledge
-	err := r.c.do(ctx, http.MethodPost, r.path("/knowledge"), map[string]any{"query": query, "units": opt.Units, "sources": opt.Sources}, &k)
+	body := map[string]any{"query": query, "units": opt.Units, "sources": opt.Sources}
+	if !opt.AsOf.IsZero() {
+		body["as_of"] = opt.AsOf.UTC().Format(time.RFC3339)
+	}
+	err := r.c.do(ctx, http.MethodPost, r.path("/knowledge"), body, &k)
 	return &k, err
 }
 

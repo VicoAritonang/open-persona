@@ -67,6 +67,11 @@ type Server struct {
 	Personas  map[string]*persona.Persona
 	Catalog   Catalog
 	ChatModel llm.Client // model that speaks for personas; streams if it implements llm.Streamer
+	// Budget caps what ChatModel may spend, across every chat, stream, job
+	// and MCP ask, counting the calls in flight (see llm.Budget); a request
+	// beyond it fails with CodeUnavailable. ChatPrice is the model's price.
+	Budget    *llm.Budget
+	ChatPrice llm.Price
 
 	// Auth checks the bearer token of every request except /healthz and
 	// /openapi.yaml. When nil, APIKey (if set) is the single accepted key;
@@ -246,6 +251,14 @@ func (s *Server) logf(format string, args ...any) {
 	} else {
 		log.Printf(format, args...)
 	}
+}
+
+// chatModel is ChatModel, charged to Budget when one is set.
+func (s *Server) chatModel() llm.Client {
+	if s.ChatModel == nil || s.Budget == nil {
+		return s.ChatModel
+	}
+	return llm.WithBudget(s.ChatModel, s.Budget, s.ChatPrice)
 }
 
 func (s *Server) catalog() Catalog {

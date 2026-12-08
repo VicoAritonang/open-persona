@@ -25,6 +25,20 @@ message Persona {
   string author = 10;
   // The persona's default retrieval budget, if it sets one.
   RetrieveDefaults retrieve = 11;
+  // Patterns that find citations of provisions in text.
+  repeated CitationPattern citations = 12;
+}
+
+// CitationPattern finds citations of provisions in text: a Go regular
+// expression with the named groups doc, article and clause.
+message CitationPattern {
+  string pattern = 1;
+  // The document for matches without a doc group.
+  string doc = 2;
+  // Matched document names mapped to their canonical name.
+  map<string, string> aliases = 3;
+  // How a match is written, with {doc}, {article} and {clause} filled in.
+  string label = 4;
 }
 
 // RetrieveDefaults is a persona's default retrieval budget and ranking policy.
@@ -36,6 +50,27 @@ message RetrieveDefaults {
   repeated RankRule rules = 3;
   // Candidate multiplier when rules are set (0 means the default, 3).
   int32 pool = 4;
+  // What retrieval does with knowledge not in force at the query's date:
+  // "demote" (the default), "filter" or "off".
+  string validity = 5;
+  // Score factor for "demote" (0 means the default, 0.25).
+  double demote = 6;
+  // Terms added to the lexical search when a query matches.
+  repeated SynonymRule synonyms = 7;
+  // Related units added after the top ones (same passage, neighbouring
+  // provisions).
+  int32 siblings = 8;
+  // Words of the status markers in the knowledge text: in_force_from,
+  // not_in_force_since, replaced_by, note.
+  map<string, string> labels = 9;
+}
+
+// SynonymRule adds terms to the lexical search when the query matches.
+message SynonymRule {
+  string name = 1;
+  // Go regular expression over the query.
+  string match = 2;
+  string add = 3;
 }
 
 // RankRule multiplies the retrieval score of the items it matches, so a
@@ -51,6 +86,9 @@ message RankRule {
   string unless_query = 5;
   // Score multiplier, > 0 (below 1 demotes).
   double factor = 6;
+  // Patterns over the item's metadata: status, kind, citation, doc,
+  // replaced_by, validity (in_force, not_yet, no_longer) or an extra key.
+  map<string, string> meta_match = 7;
 }
 
 // Item is one retrieved piece of knowledge or memory.
@@ -70,6 +108,16 @@ message Item {
   double score = 7;
   // The retrieval channels that found the item.
   repeated string channels = 8;
+  // Persona knowledge with metadata: the unit's status in its domain.
+  string status = 9;
+  // The provisions the unit cites.
+  repeated string citations = 10;
+  // When the unit came into force, if known.
+  google.protobuf.Timestamp valid_from = 11;
+  // When the unit stopped being in force (exclusive); unset while it holds.
+  google.protobuf.Timestamp valid_until = 12;
+  // The provisions that replaced it.
+  repeated string replaced_by = 13;
 }
 
 // Role is the speaker of a chat message.
