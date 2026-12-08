@@ -32,8 +32,13 @@ const usage = `openpersona - persona and context engineering
 
 Persona (train once, serve read-only):
   openpersona train   -spec spec.json -src <file|dir> -out fina.persona [-eval eval.json]
-  openpersona inspect -pack fina.persona [-units]
-  openpersona eval    -pack fina.persona -set eval.json [-answer] [-v]
+                      [-from fina-old.persona] [-cache cache.db] [-mode api|offline|handoff -handoff dir]
+                      [-relations relations.json] [-keep-history] [-as-of 2026-12-01]
+                      [-gate '{"set":"holdout","min_coverage":0.8,"no_regression":true}']
+                      [-max-spend 5 -extract-price 0.8,4 -embed-price 0.02]
+  openpersona inspect -pack fina.persona [-units] [-changelog]
+  openpersona eval    -pack fina.persona -set eval.json [-answer] [-v] [-as-of 2026-12-01]
+  openpersona diff    fina-old.persona fina.persona [-v]
   openpersona chat    -pack fina.persona [-q "question"] [-show] [-db mem.db -scope user1]
 
 Memory (read-write context):
@@ -41,7 +46,7 @@ Memory (read-write context):
   openpersona recall   -db mem.db -scope user1 -q "question" [-history] [-rerank]
 
 Server (HTTP API, gRPC and MCP on one port; contract in api/):
-  openpersona serve -addr :8080 [-db mem.db] [-personas dir] [-reflection=false]
+  openpersona serve -addr :8080 [-db mem.db] [-personas dir] [-reflection=false] [-max-spend 20 -chat-price 0.15,0.6]
 
   openpersona version
 
@@ -63,7 +68,7 @@ func main() {
 	defer stop()
 
 	commands := map[string]func(context.Context, []string) error{
-		"train": train, "inspect": inspect, "chat": chat,
+		"train": train, "inspect": inspect, "chat": chat, "diff": diffCmd,
 		"remember": remember, "recall": recallCmd, "serve": serve, "eval": evalCmd,
 		"version": func(context.Context, []string) error { fmt.Println(buildVersion()); return nil },
 	}
@@ -170,9 +175,56 @@ func readSources(path string) ([]persona.Source, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, persona.Source{Name: strings.TrimSuffix(filepath.Base(f), filepath.Ext(f)), Text: string(data)})
+		// A front matter block (status, valid_from, valid_until, ...) becomes
+		// the source's metadata, inherited by every unit extracted from it.
+		out = append(out, persona.ParseSource(strings.TrimSuffix(filepath.Base(f), filepath.Ext(f)), string(data)))
 	}
 	return out, nil
+}
+
+// parsePrice reads "input,output" dollars per million tokens ("0.8,4"; a
+// single number prices input only).
+func parsePrice(s string) (llm.Price, error) {
+	var p llm.Price
+	if s == "" {
+		return p, nil
+	}
+	in, out, _ := strings.Cut(s, ",")
+	if _, err := fmt.Sscanf(strings.TrimSpace(in), "%g", &p.Input); err != nil {
+		return p, fmt.Errorf("price %q: use input,output dollars per million tokens", s)
+	}
+	if out != "" {
+		if _, err := fmt.Sscanf(strings.TrimSpace(out), "%g", &p.Output); err != nil {
+			return p, fmt.Errorf("price %q: use input,output dollars per million tokens", s)
+		}
+	}
+	return p, nil
+}
+
+// jsonArg decodes inline JSON or the JSON file it names.
+func jsonArg(arg string, v any) error {
+	data := []byte(arg)
+	if t := strings.TrimSpace(arg); !strings.HasPrefix(t, "{") && !strings.HasPrefix(t, "[") {
+		var err error
+		if data, err = readFile(arg); err != nil {
+			return err
+		}
+	}
+	if err := json.Unmarshal(data, v); err != nil {
+		return fmt.Errorf("%s: %w", arg, err)
+	}
+	return nil
+}
+
+func parseDay(s string) (time.Time, error) {
+	if s == "" {
+		return time.Time{}, nil
+	}
+	t, err := time.Parse("2006-01-02", s)
+	if err != nil {
+		return t, fmt.Errorf("date %q: use 2006-01-02", s)
+	}
+	return t, nil
 }
 
 func train(ctx context.Context, args []string) error {
@@ -182,6 +234,20 @@ func train(ctx context.Context, args []string) error {
 	out := fs.String("out", "", "output pack file")
 	workers := fs.Int("workers", 6, "parallel extraction calls")
 	evalPath := fs.String("eval", "", "held-out question set (JSON) to score before the pack is frozen")
+	from := fs.String("from", "", "previous pack: train a new version, reusing the extraction and vectors of unchanged chunks")
+	cachePath := fs.String("cache", "", "cache file for extraction replies and embeddings (created if missing)")
+	mode := fs.String("mode", "api", "extraction backend: api (the extraction model), offline (cache and previous pack only), handoff (files for an outside model)")
+	handoff := fs.String("handoff", "", "handoff directory (-mode handoff)")
+	relations := fs.String("relations", "", "citation relations (JSON file): [{\"from\":{\"doc\":\"KUHP\",\"article\":\"378\"},\"to\":{...},\"rel\":\"replaced_by\"}]")
+	boilerplate := fs.String("boilerplate", "once", "text repeated across 3+ sources: once, skip or keep")
+	keepHistory := fs.Bool("keep-history", false, "with -from: keep units whose material left the corpus, marked removed")
+	asOf := fs.String("as-of", "", "date the material is current as of (default: today)")
+	gate := fs.String("gate", "", "evaluation gate, inline JSON or a file: {\"set\":\"holdout\",\"min_coverage\":0.8,\"min_gold_reach\":0.9,\"no_regression\":true}")
+	maxSpend := fs.Float64("max-spend", 0, "stop cleanly once model calls would cost more than this many US dollars (0: no limit)")
+	extractPrice := fs.String("extract-price", "", "extraction model price, input,output dollars per million tokens")
+	embedPrice := fs.String("embed-price", "", "embedding model price, dollars per million tokens")
+	embedBatch := fs.Int("embed-batch", 96, "texts per embedding request")
+	trainModel := fs.String("train-model", "", "name of the extraction model, recorded in the pack and part of the cache key (default: OPENPERSONA_EXTRACT_MODEL); keep it the same across api, handoff and offline runs that share a cache")
 	fs.Parse(args)
 	if *specPath == "" || *src == "" || *out == "" {
 		return errors.New("train needs -spec, -src and -out")
@@ -198,13 +264,47 @@ func train(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	model, err := extractModel()
-	if err != nil {
+	if *trainModel == "" {
+		*trainModel = modelSpec("OPENPERSONA_EXTRACT_MODEL", llm.DefaultExtractModel)
+	}
+	tr := persona.Trainer{Concurrency: *workers, Logf: log.Printf, TrainModel: *trainModel,
+		Boilerplate: *boilerplate, KeepHistory: *keepHistory, MaxSpendUSD: *maxSpend, EmbedBatch: *embedBatch}
+	if tr.KnowledgeAsOf, err = parseDay(*asOf); err != nil {
 		return err
 	}
-	meter := llm.NewMeter(model)
-	start := time.Now()
-	tr := persona.Trainer{LLM: meter, Concurrency: *workers, Logf: log.Printf, TrainModel: modelSpec("OPENPERSONA_EXTRACT_MODEL", llm.DefaultExtractModel)}
+	if tr.ExtractPrice, err = parsePrice(*extractPrice); err != nil {
+		return err
+	}
+	if tr.EmbedPrice, err = parsePrice(*embedPrice); err != nil {
+		return err
+	}
+	var meter *llm.Meter
+	var model *llm.OpenAI
+	switch *mode {
+	case "api":
+		if model, err = extractModel(); err != nil {
+			return err
+		}
+		meter = llm.NewMeter(model)
+		tr.LLM = meter
+	case "offline":
+		tr.Backend = persona.CacheOnlyBackend{}
+	case "handoff":
+		if *handoff == "" {
+			return errors.New("-mode handoff needs -handoff dir")
+		}
+		tr.Backend = &persona.HandoffBackend{Dir: *handoff}
+	default:
+		return fmt.Errorf("-mode must be api, offline or handoff, not %q", *mode)
+	}
+	if *cachePath != "" {
+		cache, err := persona.OpenCache(*cachePath)
+		if err != nil {
+			return err
+		}
+		defer cache.Close()
+		tr.Cache = cache
+	}
 	if emb, spec := embedModel(); emb != nil {
 		tr.Embedder, tr.EmbedModel = emb, spec
 	}
@@ -213,13 +313,47 @@ func train(ctx context.Context, args []string) error {
 			return err
 		}
 	}
-	report, err := tr.Train(ctx, spec, sources, *out)
+	if *relations != "" {
+		if err := jsonArg(*relations, &tr.Relations); err != nil {
+			return err
+		}
+	}
+	if *gate != "" {
+		tr.MinEval = new(persona.EvalGate)
+		if err := jsonArg(*gate, tr.MinEval); err != nil {
+			return err
+		}
+	}
+	start := time.Now()
+	var report *persona.Report
+	if *from != "" {
+		report, err = tr.Update(ctx, *from, spec, sources, *out)
+	} else {
+		report, err = tr.Train(ctx, spec, sources, *out)
+	}
 	if err != nil {
 		return err
 	}
-	u := meter.Usage()
-	log.Printf("done in %s: %d units %v | %s: %d calls, %d prompt + %d completion tokens",
-		time.Since(start).Round(time.Millisecond), report.Units, report.ByKind, model.Model, u.Calls, u.PromptTokens, u.CompletionTokens)
+	log.Printf("done in %s: %d units %v; %d chunks extracted, %d reused", time.Since(start).Round(time.Millisecond),
+		report.Units, report.ByKind, report.Extracted, report.Reused)
+	if len(report.ByStatus) > 0 {
+		log.Printf("units by status: %v", report.ByStatus)
+	}
+	if report.Embedded+report.EmbedReused > 0 {
+		log.Printf("embeddings: %d embedded (about %d tokens), %d reused", report.Embedded, report.EmbedTokens, report.EmbedReused)
+	}
+	if c := report.Changes; c != nil {
+		log.Printf("changes since %s: sources +%d ~%d -%d; chunks +%d -%d (kept %d); units +%d ~%d -%d",
+			c.From, len(c.SourcesAdded), len(c.SourcesChanged), len(c.SourcesRemoved), c.ChunksAdded, c.ChunksRemoved, c.ChunksKept,
+			c.UnitsAdded, c.UnitsChanged, c.UnitsRemoved)
+	}
+	if meter != nil {
+		u := meter.Usage()
+		log.Printf("%s: %d calls, %d prompt + %d completion tokens", model.Model, u.Calls, u.PromptTokens, u.CompletionTokens)
+	}
+	if report.SpentUSD > 0 {
+		log.Printf("spent about $%.4f", report.SpentUSD)
+	}
 	return nil
 }
 
@@ -246,6 +380,7 @@ func inspect(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("inspect", flag.ExitOnError)
 	pack := fs.String("pack", "", "persona pack")
 	units := fs.Bool("units", false, "print every knowledge unit")
+	changelog := fs.Bool("changelog", false, "print the pack's build history")
 	fs.Parse(args)
 	p, err := persona.Open(*pack)
 	if err != nil {
@@ -268,8 +403,28 @@ func inspect(ctx context.Context, args []string) error {
 		}
 		fmt.Println()
 	}
+	if !m.KnowledgeAsOf.IsZero() {
+		fmt.Printf("knowledge as of %s\n", m.KnowledgeAsOf.Format("2006-01-02"))
+	}
 	if m.Eval != nil {
-		fmt.Printf("eval: %d/%d questions fully covered, %.0f%% of expected facts retrieved\n", m.Eval.Passed, m.Eval.Cases, 100*m.Eval.Coverage)
+		fmt.Printf("eval: %d/%d questions fully covered, %.0f%% of expected facts retrieved", m.Eval.Passed, m.Eval.Cases, 100*m.Eval.Coverage)
+		if m.Eval.Gold > 0 {
+			fmt.Printf(", gold reach %.0f%%", 100*m.Eval.GoldReach)
+		}
+		fmt.Println()
+	}
+	if r := m.Report; r != nil && (len(r.ByStatus) > 0 || r.Citations > 0) {
+		fmt.Printf("units by status: %v; %d citation nodes\n", r.ByStatus, r.Citations)
+	}
+	if *changelog {
+		for _, e := range m.Changelog {
+			fmt.Printf("  %s  %s  %d units", e.Version, e.TrainedAt.Format("2006-01-02"), e.Units)
+			if c := e.Changes; c != nil {
+				fmt.Printf("  (from %s: sources +%d ~%d -%d, units +%d ~%d -%d)", c.From, len(c.SourcesAdded), len(c.SourcesChanged), len(c.SourcesRemoved),
+					c.UnitsAdded, c.UnitsChanged, c.UnitsRemoved)
+			}
+			fmt.Println()
+		}
 	}
 	fmt.Printf("\n%s\n\nnodes:", p.Core)
 	kinds := make([]string, 0, len(stats))
@@ -287,7 +442,18 @@ func inspect(ctx context.Context, args []string) error {
 			return err
 		}
 		for _, u := range list {
-			fmt.Printf("\n[%s] %s  {%s}\n%s\n", u.Kind, u.Title, strings.Join(u.Tags, ", "), u.Body)
+			status := ""
+			if u.Meta.Status != "" || u.Meta.HasValidity() {
+				status = " <" + u.Meta.Status
+				if u.Meta.ValidFrom != nil {
+					status += " from " + u.Meta.ValidFrom.Format("2006-01-02")
+				}
+				if until := u.Meta.Until(); until != nil {
+					status += " until " + until.Format("2006-01-02")
+				}
+				status += ">"
+			}
+			fmt.Printf("\n[%s]%s %s  {%s}\n%s\n", u.Kind, status, u.Title, strings.Join(u.Tags, ", "), u.Body)
 		}
 	}
 	return nil
@@ -306,6 +472,7 @@ func evalCmd(ctx context.Context, args []string) error {
 	set := fs.String("set", "", "question set (JSON): [{\"q\":\"...\",\"expect\":[\"...\"]}]")
 	answer := fs.Bool("answer", false, "also answer each question with the chat model and check the answers (one call per question)")
 	verbose := fs.Bool("v", false, "print every question, not only failures")
+	asOf := fs.String("as-of", "", "judge validity at this date (default: today)")
 	fs.Parse(args)
 	if *pack == "" || *set == "" {
 		return errors.New("eval needs -pack and -set")
@@ -319,7 +486,10 @@ func evalCmd(ctx context.Context, args []string) error {
 		return err
 	}
 	defer p.Close()
-	opt := persona.EvalOptions{}
+	opt := persona.EvalOptions{Retrieve: persona.RetrieveOptions{Strict: true}}
+	if opt.Retrieve.AsOf, err = parseDay(*asOf); err != nil {
+		return err
+	}
 	if *answer {
 		if opt.Chat, err = chatModel(); err != nil {
 			return err
@@ -331,7 +501,7 @@ func evalCmd(ctx context.Context, args []string) error {
 		return err
 	}
 	for _, r := range res.Results {
-		failed := len(r.Missing) > 0 || len(r.AnswerMissing) > 0
+		failed := len(r.Missing) > 0 || len(r.AnswerMissing) > 0 || len(r.GoldMissing) > 0
 		if !failed && !*verbose {
 			continue
 		}
@@ -343,6 +513,9 @@ func evalCmd(ctx context.Context, args []string) error {
 		if len(r.Missing) > 0 {
 			fmt.Printf("     not retrieved: %s\n", strings.Join(r.Missing, ", "))
 		}
+		if len(r.GoldMissing) > 0 {
+			fmt.Printf("     gold not in context: %s\n", strings.Join(r.GoldMissing, ", "))
+		}
 		if len(r.AnswerMissing) > 0 {
 			fmt.Printf("     not in answer: %s\n", strings.Join(r.AnswerMissing, ", "))
 		}
@@ -350,12 +523,86 @@ func evalCmd(ctx context.Context, args []string) error {
 			fmt.Printf("     answer: %s\n", strings.ReplaceAll(r.Answer, "\n", "\n             "))
 		}
 	}
-	fmt.Printf("\nretrieval: %d/%d questions fully covered, %.0f%% of expected facts in context\n", res.Passed, res.Cases, 100*res.Coverage)
+	fmt.Printf("\nretrieval: %d/%d questions fully covered, %.0f%% of expected facts in context", res.Passed, res.Cases, 100*res.Coverage)
+	if res.Gold > 0 {
+		fmt.Printf(", gold reach %.0f%% of %d", 100*res.GoldReach, res.Gold)
+	}
+	fmt.Println()
+	sets := make([]string, 0, len(res.Sets))
+	for name := range res.Sets {
+		sets = append(sets, name)
+	}
+	sort.Strings(sets)
+	for _, name := range sets {
+		s := res.Sets[name]
+		fmt.Printf("  %-10s %d/%d covered, %.0f%% facts", name, s.Passed, s.Cases, 100*s.Coverage)
+		if s.Gold > 0 {
+			fmt.Printf(", gold reach %.0f%%", 100*s.GoldReach)
+		}
+		if res.Answered {
+			fmt.Printf(", answers %d/%d", s.AnswerPassed, s.Cases)
+		}
+		fmt.Println()
+	}
 	if res.Answered {
 		fmt.Printf("answers:   %d/%d fully correct, %.0f%% of expected facts in answers (%d calls, %d prompt + %d completion tokens)\n",
 			res.AnswerPassed, res.Cases, 100*res.AnswerCoverage, res.Usage.Calls, res.Usage.PromptTokens, res.Usage.CompletionTokens)
 	}
 	log.Printf("(%s)", time.Since(start).Round(time.Millisecond))
+	return nil
+}
+
+func diffCmd(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("diff", flag.ExitOnError)
+	verbose := fs.Bool("v", false, "list every unit, not only the counts")
+	fs.Parse(args)
+	if fs.NArg() != 2 {
+		return errors.New("diff needs two packs: openpersona diff old.persona new.persona")
+	}
+	a, err := persona.Open(fs.Arg(0))
+	if err != nil {
+		return err
+	}
+	defer a.Close()
+	b, err := persona.Open(fs.Arg(1))
+	if err != nil {
+		return err
+	}
+	defer b.Close()
+	d, err := persona.Diff(ctx, a, b)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s@%s -> %s@%s\n", a.Spec.ID, d.From, b.Spec.ID, d.To)
+	if d.Empty() {
+		fmt.Println("no change in knowledge")
+		return nil
+	}
+	list := func(label string, xs []string) {
+		if len(xs) == 0 {
+			return
+		}
+		fmt.Printf("%s: %d\n", label, len(xs))
+		if *verbose || strings.HasPrefix(label, "sources") {
+			for _, x := range xs {
+				fmt.Printf("  %s\n", x)
+			}
+		}
+	}
+	list("sources added", d.SourcesAdded)
+	list("sources changed", d.SourcesChanged)
+	list("sources removed", d.SourcesRemoved)
+	list("units added", d.UnitsAdded)
+	list("units changed", d.UnitsChanged)
+	list("units removed", d.UnitsRemoved)
+	if len(d.MetaChanged) > 0 {
+		fmt.Printf("units with new metadata: %d\n", len(d.MetaChanged))
+		for _, m := range d.MetaChanged {
+			if *verbose || m.From.Status != m.To.Status {
+				fmt.Printf("  %s: status %q -> %q\n", m.Title, m.From.Status, m.To.Status)
+			}
+		}
+	}
 	return nil
 }
 
@@ -526,9 +773,18 @@ func serve(ctx context.Context, args []string) error {
 	db := fs.String("db", "memory.db", "memory database (\"\" disables memory)")
 	dir := fs.String("personas", "", "directory of *.persona packs to serve")
 	reflection := fs.Bool("reflection", true, "serve gRPC server reflection (for grpcurl, Postman)")
+	maxSpend := fs.Float64("max-spend", 0, "stop answering once the chat model would cost more than this many US dollars (0: no limit)")
+	chatPrice := fs.String("chat-price", "", "chat model price, input,output dollars per million tokens")
 	fs.Parse(args)
 
 	srv := &server.Server{Personas: make(map[string]*persona.Persona), Version: buildVersion(), Jobs: &server.MemoryJobs{}}
+	if *maxSpend > 0 || *chatPrice != "" {
+		price, err := parsePrice(*chatPrice)
+		if err != nil {
+			return err
+		}
+		srv.Budget, srv.ChatPrice = &llm.Budget{MaxUSD: *maxSpend}, price
+	}
 	srv.AllowOrigins = splitList(os.Getenv("OPENPERSONA_CORS_ORIGINS"))
 	srv.APIKey = os.Getenv("OPENPERSONA_API_KEY")
 	if srv.APIKey == "" {
