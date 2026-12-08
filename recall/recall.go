@@ -40,6 +40,16 @@ const rrfK = 60
 
 // Fuse runs all channels concurrently and merges their rankings.
 func Fuse(ctx context.Context, channels []Channel) ([]Item, error) {
+	items, _, err := FuseWarn(ctx, channels)
+	return items, err
+}
+
+// FuseWarn is Fuse that also reports the optional channels it skipped
+// because they failed, one warning per distinct error ("vector: embed:
+// HTTP 401 ..."). A caller that silently loses a channel (semantic
+// retrieval with a wrong API key, say) returns worse results without
+// knowing why; the warnings make that visible.
+func FuseWarn(ctx context.Context, channels []Channel) ([]Item, []string, error) {
 	results := make([][]graph.Hit, len(channels))
 	errs := make([]error, len(channels))
 	var wg sync.WaitGroup
@@ -54,12 +64,18 @@ func Fuse(ctx context.Context, channels []Channel) ([]Item, error) {
 
 	byID := make(map[int64]*Item)
 	var order []int64
+	var warnings []string
+	seenErr := make(map[string]bool)
 	for i, hits := range results {
 		if errs[i] != nil {
 			if channels[i].Optional {
+				if msg := errs[i].Error(); !seenErr[msg] {
+					seenErr[msg] = true
+					warnings = append(warnings, fmt.Sprintf("channel %s failed and was skipped: %v", channels[i].Name, errs[i]))
+				}
 				continue
 			}
-			return nil, fmt.Errorf("recall: channel %s: %w", channels[i].Name, errs[i])
+			return nil, nil, fmt.Errorf("recall: channel %s: %w", channels[i].Name, errs[i])
 		}
 		w := channels[i].Weight
 		if w == 0 {
@@ -81,7 +97,7 @@ func Fuse(ctx context.Context, channels []Channel) ([]Item, error) {
 		out = append(out, *byID[id])
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Score > out[j].Score })
-	return out, nil
+	return out, warnings, nil
 }
 
 // Text returns a channel that ranks nodes of the given kinds with BM25.
@@ -166,12 +182,19 @@ func EmbedNodes(ctx context.Context, s *graph.Store, emb llm.Embedder, nodes []*
 // mentions (the user's own name in a personal memory, the company name in a
 // policy pack) says nothing about which nodes are relevant.
 func ViaEntities(s *graph.Store, scope, query string, maxEntities, perEntity int, includeInvalid bool) func(context.Context) ([]graph.Hit, error) {
+	return ViaEntitiesRels(s, scope, query, maxEntities, perEntity, includeInvalid, []string{graph.RelMentions})
+}
+
+// ViaEntitiesRels is ViaEntities over the given relations, such as
+// graph.RelMentions and graph.RelCites, so a query naming a provision
+// reaches the units that cite it.
+func ViaEntitiesRels(s *graph.Store, scope, query string, maxEntities, perEntity int, includeInvalid bool, rels []string) func(context.Context) ([]graph.Hit, error) {
 	return func(ctx context.Context) ([]graph.Hit, error) {
 		ents, err := s.Search(ctx, scope, []graph.Kind{graph.KindEntity}, query, graph.SearchOptions{Limit: maxEntities})
 		if err != nil || len(ents) == 0 {
 			return nil, err
 		}
-		ents, err = dropHubs(ctx, s, scope, ents)
+		ents, err = dropHubs(ctx, s, scope, ents, rels)
 		if err != nil || len(ents) == 0 {
 			return nil, err
 		}
@@ -181,7 +204,7 @@ func ViaEntities(s *graph.Store, scope, query string, maxEntities, perEntity int
 			ids[i] = e.Node.ID
 			pos[e.Node.ID] = i
 		}
-		links, err := s.Incoming(ctx, ids, graph.RelMentions, perEntity)
+		links, err := s.IncomingAny(ctx, ids, rels, perEntity)
 		if err != nil {
 			return nil, err
 		}
@@ -214,12 +237,12 @@ const (
 	hubShare     = 0.4
 )
 
-func dropHubs(ctx context.Context, s *graph.Store, scope string, ents []graph.Hit) ([]graph.Hit, error) {
+func dropHubs(ctx context.Context, s *graph.Store, scope string, ents []graph.Hit, rels []string) ([]graph.Hit, error) {
 	ids := make([]int64, len(ents))
 	for i, e := range ents {
 		ids[i] = e.Node.ID
 	}
-	degree, err := s.InDegree(ctx, ids, graph.RelMentions)
+	degree, err := s.InDegreeAny(ctx, ids, rels)
 	if err != nil {
 		return nil, err
 	}

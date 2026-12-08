@@ -37,6 +37,7 @@ const (
 const (
 	RelMentions = "mentions" // fact/unit -> entity
 	RelSource   = "source"   // fact/unit -> episode it was derived from
+	RelCites    = "cites"    // unit -> citation entity (a provision it refers to)
 )
 
 // ErrReadOnly is returned by every write on a store opened read-only.
@@ -455,30 +456,37 @@ type Link struct {
 // Incoming returns the nodes that point at any of ids over rel (for example
 // the facts that mention an entity), newest first, at most perID each.
 func (s *Store) Incoming(ctx context.Context, ids []int64, rel string, perID int) ([]Link, error) {
-	return s.linked(ctx, ids, rel, perID, "e.dst", "e.src")
+	return s.linked(ctx, ids, []string{rel}, perID, "e.dst", "e.src")
+}
+
+// IncomingAny is Incoming over any of several relations.
+func (s *Store) IncomingAny(ctx context.Context, ids []int64, rels []string, perID int) ([]Link, error) {
+	return s.linked(ctx, ids, rels, perID, "e.dst", "e.src")
 }
 
 // Outgoing returns the nodes that any of ids point at over rel (for example
 // the episodes a fact was derived from), newest first, at most perID each.
 func (s *Store) Outgoing(ctx context.Context, ids []int64, rel string, perID int) ([]Link, error) {
-	return s.linked(ctx, ids, rel, perID, "e.src", "e.dst")
+	return s.linked(ctx, ids, []string{rel}, perID, "e.src", "e.dst")
 }
 
-func (s *Store) linked(ctx context.Context, ids []int64, rel string, perID int, fromCol, toCol string) ([]Link, error) {
-	if len(ids) == 0 {
+func (s *Store) linked(ctx context.Context, ids []int64, rels []string, perID int, fromCol, toCol string) ([]Link, error) {
+	if len(ids) == 0 || len(rels) == 0 {
 		return nil, nil
 	}
 	if perID <= 0 {
 		perID = 20
 	}
-	args := make([]any, 0, len(ids)+1)
+	args := make([]any, 0, len(ids)+len(rels))
 	for _, id := range ids {
 		args = append(args, id)
 	}
-	args = append(args, rel)
+	for _, rel := range rels {
+		args = append(args, rel)
+	}
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT `+nodeCols+`, `+fromCol+` FROM edges e JOIN nodes n ON n.id = `+toCol+`
-WHERE `+fromCol+` IN (`+placeholders(len(ids))+`) AND e.rel = ?
+WHERE `+fromCol+` IN (`+placeholders(len(ids))+`) AND e.rel IN (`+placeholders(len(rels))+`)
 ORDER BY n.valid_at DESC, n.id DESC`, args...)
 	if err != nil {
 		return nil, err
@@ -503,16 +511,23 @@ ORDER BY n.valid_at DESC, n.id DESC`, args...)
 
 // InDegree returns, for each of ids, how many nodes point at it over rel.
 func (s *Store) InDegree(ctx context.Context, ids []int64, rel string) (map[int64]int, error) {
+	return s.InDegreeAny(ctx, ids, []string{rel})
+}
+
+// InDegreeAny is InDegree over any of several relations.
+func (s *Store) InDegreeAny(ctx context.Context, ids []int64, rels []string) (map[int64]int, error) {
 	out := make(map[int64]int, len(ids))
-	if len(ids) == 0 {
+	if len(ids) == 0 || len(rels) == 0 {
 		return out, nil
 	}
-	args := make([]any, 0, len(ids)+1)
+	args := make([]any, 0, len(ids)+len(rels))
 	for _, id := range ids {
 		args = append(args, id)
 	}
-	args = append(args, rel)
-	rows, err := s.db.QueryContext(ctx, `SELECT dst, COUNT(*) FROM edges WHERE dst IN (`+placeholders(len(ids))+`) AND rel = ? GROUP BY dst`, args...)
+	for _, rel := range rels {
+		args = append(args, rel)
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT dst, COUNT(*) FROM edges WHERE dst IN (`+placeholders(len(ids))+`) AND rel IN (`+placeholders(len(rels))+`) GROUP BY dst`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -526,6 +541,25 @@ func (s *Store) InDegree(ctx context.Context, ids []int64, rel string) (map[int6
 		out[id] = n
 	}
 	return out, rows.Err()
+}
+
+// Lookup returns the nodes of one kind in scope whose Key is one of keys
+// (order not guaranteed), invalidated ones included.
+func (s *Store) Lookup(ctx context.Context, scope string, kind Kind, keys []string) ([]*Node, error) {
+	var out []*Node
+	for start := 0; start < len(keys); start += 500 {
+		part := keys[start:min(start+500, len(keys))]
+		args := []any{scope, string(kind)}
+		for _, k := range part {
+			args = append(args, k)
+		}
+		nodes, err := s.queryNodes(ctx, `SELECT `+nodeCols+` FROM nodes n WHERE n.scope=? AND n.kind=? AND n.key != '' AND n.key IN (`+placeholders(len(part))+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, nodes...)
+	}
+	return out, nil
 }
 
 // Get returns the nodes with the given IDs (order not guaranteed).
@@ -630,6 +664,37 @@ func (s *Store) PutVectors(ctx context.Context, vecs map[int64][]float32) error 
 		}
 	}
 	return tx.Commit()
+}
+
+// Vectors returns the stored embeddings of the given node IDs; nodes
+// without one are absent from the map.
+func (s *Store) Vectors(ctx context.Context, ids []int64) (map[int64][]float32, error) {
+	out := make(map[int64][]float32, len(ids))
+	for start := 0; start < len(ids); start += 500 {
+		part := ids[start:min(start+500, len(ids))]
+		args := make([]any, len(part))
+		for i, id := range part {
+			args[i] = id
+		}
+		rows, err := s.db.QueryContext(ctx, `SELECT node_id, vec FROM vectors WHERE node_id IN (`+placeholders(len(part))+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id int64
+			var blob []byte
+			if err := rows.Scan(&id, &blob); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[id] = decodeVec(blob)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // SearchVector ranks nodes by cosine similarity to query. It scans the
